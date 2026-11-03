@@ -1,0 +1,78 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "srwe-04-routing-on-the-switch-itself"
+title = "Routing on the switch itself"
+summary = "No router at all. Two VLANs on one Layer 3 switch, a virtual interface for each, and the one command that makes a switch route."
+booted = true
+
+[[device]]
+id = "MLS"
+model = "WS-C3560-24PS"
+x = -80
+y = -160
+config = """
+vlan 10
+ name SALES
+vlan 20
+ name ENG
+interface fa0/5
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+interface fa0/6
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "PC-SALES"
+model = "PC"
+x = -400
+y = 200
+ip = "192.168.10.10"
+mask = "255.255.255.0"
+gateway = "192.168.10.1"
+
+[[device]]
+id = "PC-ENG"
+model = "PC"
+x = 240
+y = 200
+ip = "192.168.20.10"
+mask = "255.255.255.0"
+gateway = "192.168.20.1"
+
+[[device]]
+id = "LAPTOP"
+model = "Laptop"
+x = 380
+y = -160
+
+[[cable]]
+type = "straight"
+a = "PC-SALES NIC"
+b = "MLS F0/5"
+
+[[cable]]
+type = "straight"
+a = "PC-ENG NIC"
+b = "MLS F0/6"
+
+[[task]]
+text = "Console into MLS from the laptop. The VLANs and access ports are already set; the gateways are not."
+check = { console = "MLS" }
+
+[[task]]
+text = "Give VLAN 10 its gateway on the switch: `interface vlan 10`, address `192.168.10.1 255.255.255.0`, and bring it up."
+hint = "An SVI is the VLAN's own interface on the switch. It comes up once a live access port is in that VLAN."
+check = { address = { device = "MLS", iface = "vlan 10", ip = "192.168.10.1", mask = "255.255.255.0", up = true } }
+
+[[task]]
+text = "Do the same for VLAN 20 with `192.168.20.1 255.255.255.0`."
+check = { address = { device = "MLS", iface = "vlan 20", ip = "192.168.20.1", mask = "255.255.255.0", up = true } }
+
+[[task]]
+text = "Both SVIs are up, and the ping from Sales to Engineering still fails. One command in global configuration fixes it."
+hint = "A switch does not route until you tell it to: `ip routing`. Check with `show ip route` — it has no routing table before that."
+check = { reach = { from = "PC-SALES", to = "192.168.20.10" } }

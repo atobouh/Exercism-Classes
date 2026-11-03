@@ -1,0 +1,120 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "ensa-02-ospf-across-three-routers"
+title = "OSPF across three routers"
+summary = "A triangle of routers with an office at each end. Addresses are in place and not one route is written. Turn on OSPF and let the network work itself out."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4351"
+x = -440
+y = -340
+config = """
+interface g0/0/0
+ ip address 192.168.1.1 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 10.0.12.1 255.255.255.252
+ no shutdown
+interface g0/0/2
+ ip address 10.0.13.1 255.255.255.252
+ no shutdown
+"""
+
+[[device]]
+id = "R2"
+model = "ISR4351"
+x = 60
+y = -460
+config = """
+interface g0/0/1
+ ip address 10.0.12.2 255.255.255.252
+ no shutdown
+interface g0/0/2
+ ip address 10.0.23.1 255.255.255.252
+ no shutdown
+"""
+
+[[device]]
+id = "R3"
+model = "ISR4351"
+x = 300
+y = -340
+config = """
+interface g0/0/0
+ ip address 192.168.3.1 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 10.0.13.2 255.255.255.252
+ no shutdown
+interface g0/0/2
+ ip address 10.0.23.2 255.255.255.252
+ no shutdown
+"""
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -460
+y = 100
+ip = "192.168.1.10"
+mask = "255.255.255.0"
+gateway = "192.168.1.1"
+
+[[device]]
+id = "PC-C"
+model = "PC"
+x = 320
+y = 100
+ip = "192.168.3.10"
+mask = "255.255.255.0"
+gateway = "192.168.3.1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/1"
+b = "R2 G0/0/1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/2"
+b = "R3 G0/0/1"
+
+[[cable]]
+type = "straight"
+a = "R2 G0/0/2"
+b = "R3 G0/0/2"
+
+[[cable]]
+type = "straight"
+a = "PC-A NIC"
+b = "R1 G0/0/0"
+
+[[cable]]
+type = "straight"
+a = "PC-C NIC"
+b = "R3 G0/0/0"
+
+[[task]]
+text = "Console into R1. `show ip route` shows three connected networks and nothing learned."
+check = { console = "R1" }
+
+[[task]]
+text = "Start OSPF on all three routers: process `1`, area `0`, and every network each router owns. R1 should end up with two neighbours."
+hint = "On R1: `router ospf 1`, then `network 192.168.1.0 0.0.0.255 area 0`, `network 10.0.12.0 0.0.0.3 area 0`, `network 10.0.13.0 0.0.0.3 area 0`. Do the same on R2 and R3 for their own networks."
+check = { ospf = { device = "R1", neighbors = 2 } }
+
+[[task]]
+text = "R1 should now hold a learned route to the far office. Check `show ip route` for an `O` line covering `192.168.3.0/24`."
+hint = "If it is missing, R3 is not advertising its LAN. Check its `network` statement and wildcard."
+check = { route = { device = "R1", to = "192.168.3.10", proto = "ospf" } }
+
+[[task]]
+text = "The office LANs have no business carrying OSPF hellos. Make both LAN interfaces **passive**, then confirm the route survives."
+hint = "`router ospf 1`, then `passive-interface g0/0/0`. The network stays advertised; the router just stops sending hellos out of it."
+check = { reach = { from = "PC-A", to = "192.168.3.10" } }
+
+[[task]]
+text = "From PC-A, `ping 192.168.3.10`. Two offices talking over three routers, with no static route anywhere."
+check = { pinged = { from = "PC-A", to = "192.168.3.10" } }

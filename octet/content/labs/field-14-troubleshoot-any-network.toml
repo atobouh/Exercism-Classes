@@ -1,0 +1,140 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "field-14-troubleshoot-any-network"
+title = "Three faults, one network"
+summary = "Engineering cannot reach anything. There are three separate faults between them and the server, at three different layers. Work from the bottom up and fix them one at a time."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4321"
+x = -340
+y = -420
+config = """
+interface g0/0/0
+ ip address 10.0.0.1 255.255.255.252
+ no shutdown
+interface g0/0/1
+ no shutdown
+interface g0/0/1.10
+ encapsulation dot1q 10
+ ip address 192.168.10.1 255.255.255.0
+interface g0/0/1.20
+ encapsulation dot1q 20
+ ip address 192.168.20.1 255.255.255.0
+ shutdown
+"""
+
+[[device]]
+id = "R2"
+model = "ISR4321"
+x = 280
+y = -420
+config = """
+interface g0/0/0
+ ip address 192.168.50.1 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 10.0.0.2 255.255.255.252
+ no shutdown
+ip route 192.168.10.0 255.255.255.0 10.0.0.1
+ip route 192.168.20.0 255.255.255.0 10.0.0.1
+"""
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -400
+y = -180
+config = """
+vlan 10
+ name SALES
+vlan 20
+ name ENG
+interface fa0/5
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+interface fa0/6
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+interface g0/1
+ switchport mode access
+"""
+
+[[device]]
+id = "PC-SALES"
+model = "PC"
+x = -520
+y = 120
+ip = "192.168.10.10"
+mask = "255.255.255.0"
+gateway = "192.168.10.1"
+
+[[device]]
+id = "PC-ENG"
+model = "PC"
+x = -200
+y = 160
+ip = "192.168.20.10"
+mask = "255.255.255.0"
+gateway = "192.168.20.1"
+
+[[device]]
+id = "SERVER"
+model = "Server"
+x = 320
+y = -140
+ip = "192.168.50.50"
+mask = "255.255.255.0"
+gateway = "192.168.50.1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/1"
+b = "S1 G0/1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/0"
+b = "R2 G0/0/1"
+
+[[cable]]
+type = "straight"
+a = "PC-SALES NIC"
+b = "S1 F0/5"
+
+[[cable]]
+type = "straight"
+a = "PC-ENG NIC"
+b = "S1 F0/6"
+
+[[cable]]
+type = "straight"
+a = "SERVER NIC"
+b = "R2 G0/0/0"
+
+[[task]]
+text = "From PC-ENG, `ping 192.168.20.1` — its own gateway. Even that fails, so start at the bottom and work up."
+hint = "A gateway that does not answer means the fault is below routing: the link, the VLAN, or the interface."
+check = { tried = { from = "PC-ENG", to = "192.168.20.1" } }
+
+[[task]]
+text = "**Fault one, the switch.** The link to the router carries two VLANs but is configured as an access port, so nothing tagged crosses it. Make `G0/1` a trunk."
+hint = "`show interfaces trunk` on S1 lists nothing. `interface g0/1`, then `switchport mode trunk`."
+check = { trunk = { device = "S1", iface = "g0/1" } }
+
+[[task]]
+text = "**Fault two, the router.** Sales works now and Engineering still does not. Compare the two subinterfaces on R1 and bring the broken one up."
+hint = "`show ip interface brief` on R1: `G0/0/1.20` is administratively down. `interface g0/0/1.20`, then `no shutdown`."
+check = { reach = { from = "PC-ENG", to = "192.168.10.10" } }
+
+[[task]]
+text = "**Fault three, the route.** Both offices talk to each other, but neither reaches the server. R2 knows how to get back; R1 does not know how to get there."
+hint = "R1 has no route to `192.168.50.0/24`. It has one way out, so a default route will do: `ip route 0.0.0.0 0.0.0.0 10.0.0.2`."
+check = { reach = { from = "PC-ENG", to = "192.168.50.50" } }
+
+[[task]]
+text = "Prove the whole path: ping the server from PC-ENG, and from PC-SALES."
+check = { pinged = { from = "PC-ENG", to = "192.168.50.50" } }

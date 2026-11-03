@@ -1,0 +1,52 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "itn-04-fibre-between-floors"
+title = "Light between two floors"
+summary = "Two switches, a fibre run between floors, and two empty SFP cages. Fit the right transceivers and prove the link carries traffic."
+booted = true
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -380
+y = -140
+
+[[device]]
+id = "S2"
+model = "WS-C2960+24TC-L"
+x = 220
+y = -140
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -340
+y = 180
+ip = "192.168.1.10"
+mask = "255.255.255.0"
+
+[[device]]
+id = "PC-B"
+model = "PC"
+x = 260
+y = 180
+ip = "192.168.1.11"
+mask = "255.255.255.0"
+
+[[task]]
+text = "The cages in `G0/1` on both switches are empty. Fit a **1000BASE-SX** transceiver in each, then run **multimode fibre** between them."
+hint = "Right-click an SFP cage to fit a transceiver. A GLC-SX-MMD is the multimode one; both ends must match or the link stays down."
+check = { link = { a = "S1 G0/1s", b = "S2 G0/1s" } }
+
+[[task]]
+text = "Cable PC-A to S1 with a straight-through cable."
+check = { cabled = [["PC-A NIC", "S1"]] }
+
+[[task]]
+text = "Cable PC-B to S2."
+check = { cabled = [["PC-B NIC", "S2"]] }
+
+[[task]]
+text = "From PC-A, `ping 192.168.1.11`. If it fails, check both transceivers before you touch anything else."
+hint = "A fibre link with the wrong transceiver at one end never comes up. `show interfaces status` on each switch."
+check = { pinged = { from = "PC-A", to = "192.168.1.11" } }

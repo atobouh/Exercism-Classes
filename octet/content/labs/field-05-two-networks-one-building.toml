@@ -1,0 +1,99 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "field-05-two-networks-one-building"
+title = "Two networks, one building"
+summary = "A staff network and a guest network from two access points in the same room. Each client must land on the right one, and a wrong key must simply not associate."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4321"
+x = -80
+y = -440
+config = """
+interface g0/0/0
+ ip address 192.168.40.1 255.255.255.0
+ no shutdown
+ip dhcp excluded-address 192.168.40.1 192.168.40.9
+ip dhcp pool WIRELESS
+ network 192.168.40.0 255.255.255.0
+ default-router 192.168.40.1
+"""
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -80
+y = -220
+config = """
+interface fa0/5
+ spanning-tree portfast
+interface fa0/6
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "AP-STAFF"
+model = "C9120AXI"
+x = -420
+y = 20
+
+[[device]]
+id = "AP-GUEST"
+model = "AIR-AP2802I"
+x = 240
+y = 20
+
+[[device]]
+id = "LAPTOP"
+model = "Laptop-WiFi"
+x = -440
+y = 260
+dhcp = true
+
+[[device]]
+id = "PHONE"
+model = "Smartphone"
+x = 100
+y = 300
+dhcp = true
+
+[[device]]
+id = "TABLET"
+model = "Tablet"
+x = 300
+y = 260
+dhcp = true
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/0"
+b = "S1 G0/1"
+
+[[task]]
+text = "Cable both access points into S1, then give each its own network: `CAMPUS-STAFF` on AP-STAFF and `CAMPUS-GUEST` on AP-GUEST, each with its own WPA2 key."
+hint = "Open an access point to set its SSID and key. Use keys of at least eight characters, and make them different."
+check = { cabled = [["AP-STAFF G0", "S1"], ["AP-GUEST G0", "S1"]] }
+
+[[task]]
+text = "Join the laptop to the **staff** network. A client picks its network by SSID and key, not by which AP is nearer."
+hint = "The dashed line on the board shows which access point it actually associated with. If there is no line, the key does not match."
+check = { wifi = { device = "LAPTOP" } }
+
+[[task]]
+text = "Join the phone to the **guest** network."
+check = { wifi = { device = "PHONE" } }
+
+[[task]]
+text = "Join the tablet to the guest network too. If you type the key wrong it will not associate at all — no line, no address, no error from the network."
+hint = "This is what a wrong pre-shared key looks like from the user's side: nothing happens."
+check = { wifi = { device = "TABLET" } }
+
+[[task]]
+text = "All three clients take addresses from the same pool on R1, because both access points bridge onto the same wired network."
+hint = "`ipconfig /renew` on a client, then `show ip dhcp binding` on R1. Separate SSIDs are not separate subnets until you add VLANs."
+check = { dhcp = { device = "TABLET" } }
+
+[[task]]
+text = "From the laptop, ping the gateway at `192.168.40.1`."
+check = { pinged = { from = "LAPTOP", to = "192.168.40.1" } }

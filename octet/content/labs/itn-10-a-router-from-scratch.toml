@@ -1,0 +1,60 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "itn-10-a-router-from-scratch"
+title = "A router from scratch"
+summary = "A router still in its box, a switch, a PC and a server. Reach the router over a console cable, configure both of its LAN ports, and route between two networks."
+booted = false
+
+[[device]]
+id = "R1"
+model = "ISR4321"
+x = -80
+y = -300
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -420
+y = -60
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -380
+y = 200
+ip = "10.1.1.10"
+mask = "255.255.255.0"
+gateway = "10.1.1.1"
+
+[[device]]
+id = "SERVER"
+model = "Server"
+x = 260
+y = 60
+ip = "10.1.2.10"
+mask = "255.255.255.0"
+gateway = "10.1.2.1"
+
+[[task]]
+text = "A new router has no address, so the only way in is the console. Plug a console cable from PC-A's COM1 into R1's CONSOLE port and open R1."
+hint = "Pick Console in the tray. The CONSOLE port has a light-blue outline."
+check = { console = "R1" }
+
+[[task]]
+text = "Give `G0/0/0` the address `10.1.1.1 255.255.255.0` and bring it up. This is the PC's network."
+hint = "`enable`, `configure terminal`, `interface g0/0/0`, `ip address 10.1.1.1 255.255.255.0`, `no shutdown`."
+check = { address = { device = "R1", iface = "g0/0/0", ip = "10.1.1.1", mask = "255.255.255.0", up = true } }
+
+[[task]]
+text = "Give `G0/0/1` the address `10.1.2.1 255.255.255.0` and bring it up. This is the server's network."
+check = { address = { device = "R1", iface = "g0/0/1", ip = "10.1.2.1", mask = "255.255.255.0", up = true } }
+
+[[task]]
+text = "Cable R1 `G0/0/0` and PC-A to S1, and run R1 `G0/0/1` straight to the server."
+hint = "A router port to a server is fine on its own cable; it is the router's whole second network."
+check = { cabled = [["R1 G0/0/0", "S1"], ["PC-A NIC", "S1"], ["R1 G0/0/1", "SERVER"]] }
+
+[[task]]
+text = "From PC-A, `ping 10.1.2.10`. Two networks, one router, no routes typed: the router already knows both because they are on its own interfaces."
+hint = "`show ip route` on R1 shows them as `C`, for connected."
+check = { pinged = { from = "PC-A", to = "10.1.2.10" } }

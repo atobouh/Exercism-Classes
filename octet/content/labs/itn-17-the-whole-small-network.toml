@@ -1,0 +1,78 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "itn-17-the-whole-small-network"
+title = "The whole small network"
+summary = "Everything from this book at once: cable the office, address the router, set up a PC, point a default route at the provider, and reach a server on the internet."
+booted = false
+
+[[device]]
+id = "ISP"
+model = "ISR4321"
+x = 300
+y = -460
+config = """
+interface g0/0/1
+ ip address 203.0.113.1 255.255.255.252
+ no shutdown
+interface loopback 0
+ ip address 8.8.8.8 255.255.255.255
+ip route 192.168.10.0 255.255.255.0 203.0.113.2
+"""
+
+[[device]]
+id = "R1"
+model = "ISR4321"
+x = -80
+y = -260
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -160
+y = -40
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -420
+y = 200
+
+[[device]]
+id = "SERVER"
+model = "Server"
+x = 160
+y = 200
+ip = "192.168.10.50"
+mask = "255.255.255.0"
+gateway = "192.168.10.1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/1"
+b = "ISP G0/0/1"
+
+[[task]]
+text = "Cable the office: R1 `G0/0/0`, PC-A and the server all into S1."
+hint = "The link to the provider on `G0/0/1` is already in place."
+check = { cabled = [["R1 G0/0/0", "S1"], ["PC-A NIC", "S1"], ["SERVER NIC", "S1"]] }
+
+[[task]]
+text = "Console into R1 and give `G0/0/0` the office gateway address `192.168.10.1 255.255.255.0`, then bring it up."
+check = { address = { device = "R1", iface = "g0/0/0", ip = "192.168.10.1", mask = "255.255.255.0", up = true } }
+
+[[task]]
+text = "Give `G0/0/1` the address the provider assigned you, `203.0.113.2 255.255.255.252`, and bring it up."
+check = { address = { device = "R1", iface = "g0/0/1", ip = "203.0.113.2", mask = "255.255.255.252", up = true } }
+
+[[task]]
+text = "Give PC-A `192.168.10.10`, mask `255.255.255.0`, gateway `192.168.10.1`."
+check = { pc = { device = "PC-A", ip = "192.168.10.10", mask = "255.255.255.0", gateway = "192.168.10.1" } }
+
+[[task]]
+text = "R1 cannot learn the whole internet, so give it one **default route** to the provider."
+hint = "`ip route 0.0.0.0 0.0.0.0 203.0.113.1` — anything I don't know goes that way."
+check = { route = { device = "R1", to = "8.8.8.8", proto = "static" } }
+
+[[task]]
+text = "From PC-A, `ping 8.8.8.8`. The office reaches a server it has no route to, because the default route carries it."
+check = { pinged = { from = "PC-A", to = "8.8.8.8" } }

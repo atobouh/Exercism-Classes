@@ -1,0 +1,85 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "ensa-05-keep-the-guests-out"
+title = "Keep the guests out"
+summary = "Guest wi-fi can reach the payroll server, and it should not. Write a standard access list, put it in the right place and the right direction, and keep staff working."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4351"
+x = -80
+y = -400
+config = """
+interface g0/0/0
+ ip address 192.168.10.1 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 192.168.20.1 255.255.255.0
+ no shutdown
+interface g0/0/2
+ ip address 192.168.30.1 255.255.255.0
+ no shutdown
+"""
+
+[[device]]
+id = "PC-STAFF"
+model = "PC"
+x = -460
+y = -80
+ip = "192.168.10.10"
+mask = "255.255.255.0"
+gateway = "192.168.10.1"
+
+[[device]]
+id = "PC-GUEST"
+model = "PC"
+x = -80
+y = 180
+ip = "192.168.20.10"
+mask = "255.255.255.0"
+gateway = "192.168.20.1"
+
+[[device]]
+id = "PAYROLL"
+model = "Server"
+x = 320
+y = -80
+ip = "192.168.30.50"
+mask = "255.255.255.0"
+gateway = "192.168.30.1"
+
+[[cable]]
+type = "straight"
+a = "PC-STAFF NIC"
+b = "R1 G0/0/0"
+
+[[cable]]
+type = "straight"
+a = "PC-GUEST NIC"
+b = "R1 G0/0/1"
+
+[[cable]]
+type = "straight"
+a = "PAYROLL NIC"
+b = "R1 G0/0/2"
+
+[[task]]
+text = "From PC-GUEST, `ping 192.168.30.50`. It works, and that is the problem."
+hint = "The router routes between all three networks, because nothing tells it not to."
+check = { tried = { from = "PC-GUEST", to = "192.168.30.50" } }
+
+[[task]]
+text = "Console into R1 and write a **standard** list, number `10`: deny the guest network, permit everything else."
+hint = "`access-list 10 deny 192.168.20.0 0.0.0.255` then `access-list 10 permit any`. A standard list only matches the source, so it belongs near the destination."
+check = { console = "R1" }
+
+[[task]]
+text = "Apply list `10` **outbound** on the payroll interface, so guest traffic is dropped on its way to the server."
+hint = "`interface g0/0/2`, then `ip access-group 10 out`. The guest ping now gets \"Destination net unreachable\" from the router itself."
+check = { blocked = { from = "PC-GUEST", to = "192.168.30.50" } }
+
+[[task]]
+text = "Make sure you have not locked out staff: PC-STAFF must still reach the server."
+hint = "`show access-lists` shows the counters climbing on each line. If staff is blocked too, your `permit` is missing or in the wrong order."
+check = { reach = { from = "PC-STAFF", to = "192.168.30.50" } }

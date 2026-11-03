@@ -1,0 +1,90 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "itn-09-who-has-that-address"
+title = "Who has that address"
+summary = "Two LANs either side of a router. Set the PCs up, ping across, then read the ARP tables and see whose MAC address each PC actually holds."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4321"
+x = -80
+y = -300
+config = """
+interface g0/0/0
+ ip address 192.168.10.1 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 192.168.20.1 255.255.255.0
+ no shutdown
+"""
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -420
+y = -80
+config = """
+interface fa0/1
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "S2"
+model = "WS-C2960+24TC-L"
+x = 220
+y = -80
+config = """
+interface fa0/1
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -380
+y = 200
+
+[[device]]
+id = "PC-B"
+model = "PC"
+x = 260
+y = 200
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/0"
+b = "S1 G0/1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/1"
+b = "S2 G0/1"
+
+[[cable]]
+type = "straight"
+a = "PC-A NIC"
+b = "S1 F0/1"
+
+[[cable]]
+type = "straight"
+a = "PC-B NIC"
+b = "S2 F0/1"
+
+[[task]]
+text = "Give PC-A `192.168.10.10`, mask `255.255.255.0`, gateway `192.168.10.1`."
+hint = "Double-click PC-A; its network settings are at the top of the window."
+check = { pc = { device = "PC-A", ip = "192.168.10.10", mask = "255.255.255.0", gateway = "192.168.10.1" } }
+
+[[task]]
+text = "Give PC-B `192.168.20.10`, mask `255.255.255.0`, gateway `192.168.20.1`."
+check = { pc = { device = "PC-B", ip = "192.168.20.10", mask = "255.255.255.0", gateway = "192.168.20.1" } }
+
+[[task]]
+text = "From PC-A, `ping 192.168.20.10`, then run `arp -a`. PC-B is on another network, so the MAC address PC-A holds is the **router's**, not PC-B's."
+hint = "A PC only ever ARPs for something in its own subnet. Everything else goes to the gateway."
+check = { pinged = { from = "PC-A", to = "192.168.20.10" } }
+
+[[task]]
+text = "Console into R1 and run `show arp`. The router knows both PCs by MAC address, because it is on both networks."
+check = { console = "R1" }

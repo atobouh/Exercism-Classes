@@ -1,0 +1,87 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "itn-11-split-the-office"
+title = "Split one network in two"
+summary = "You have 192.168.20.0/24 and two departments to separate. Borrow two bits, work out the ranges, and address the whole office from the plan."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4321"
+x = -80
+y = -300
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -420
+y = -60
+config = """
+interface fa0/1
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "S2"
+model = "WS-C2960+24TC-L"
+x = 220
+y = -60
+config = """
+interface fa0/1
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -380
+y = 200
+
+[[device]]
+id = "PC-B"
+model = "PC"
+x = 260
+y = 200
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/0"
+b = "S1 G0/1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/1"
+b = "S2 G0/1"
+
+[[cable]]
+type = "straight"
+a = "PC-A NIC"
+b = "S1 F0/1"
+
+[[cable]]
+type = "straight"
+a = "PC-B NIC"
+b = "S2 F0/1"
+
+[[task]]
+text = "Two bits borrowed from `192.168.20.0/24` gives four subnets of 62 hosts, mask `255.255.255.192`. Give R1's `G0/0/0` the **first usable address of the first subnet**."
+hint = "The first subnet is 192.168.20.0/26, so its first usable address is 192.168.20.1."
+check = { address = { device = "R1", iface = "g0/0/0", ip = "192.168.20.1", mask = "255.255.255.192", up = true } }
+
+[[task]]
+text = "Give `G0/0/1` the **first usable address of the second subnet**, with the same mask."
+hint = "The second subnet starts at 192.168.20.64, so its first usable address is 192.168.20.65."
+check = { address = { device = "R1", iface = "g0/0/1", ip = "192.168.20.65", mask = "255.255.255.192", up = true } }
+
+[[task]]
+text = "Put PC-A in the first subnet as `192.168.20.10`, with the right mask and gateway."
+check = { pc = { device = "PC-A", ip = "192.168.20.10", mask = "255.255.255.192", gateway = "192.168.20.1" } }
+
+[[task]]
+text = "Put PC-B in the second subnet as `192.168.20.70`, with the right mask and gateway."
+hint = "192.168.20.70 is inside 192.168.20.64/26, so its gateway is 192.168.20.65."
+check = { pc = { device = "PC-B", ip = "192.168.20.70", mask = "255.255.255.192", gateway = "192.168.20.65" } }
+
+[[task]]
+text = "From PC-A, `ping 192.168.20.70`. The two addresses look alike, but the mask puts them in different subnets, so the router has to carry the packet."
+check = { pinged = { from = "PC-A", to = "192.168.20.70" } }

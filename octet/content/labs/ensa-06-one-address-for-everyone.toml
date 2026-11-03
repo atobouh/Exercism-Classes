@@ -1,0 +1,104 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "ensa-06-one-address-for-everyone"
+title = "One address for everyone"
+summary = "A whole office behind a single public address. The provider has never heard of your private network, so nothing comes back until the router starts translating."
+booted = true
+
+[[device]]
+id = "ISP"
+model = "ISR4321"
+x = 320
+y = -440
+config = """
+interface g0/0/1
+ ip address 203.0.113.1 255.255.255.252
+ no shutdown
+interface loopback 0
+ ip address 8.8.8.8 255.255.255.255
+"""
+
+[[device]]
+id = "R1"
+model = "ISR4321"
+x = -100
+y = -280
+config = """
+interface g0/0/0
+ ip address 192.168.10.1 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 203.0.113.2 255.255.255.252
+ no shutdown
+ip route 0.0.0.0 0.0.0.0 203.0.113.1
+"""
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -180
+y = -60
+config = """
+interface fa0/1
+ spanning-tree portfast
+interface fa0/2
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -440
+y = 180
+ip = "192.168.10.10"
+mask = "255.255.255.0"
+gateway = "192.168.10.1"
+
+[[device]]
+id = "PC-B"
+model = "PC"
+x = 60
+y = 180
+ip = "192.168.10.11"
+mask = "255.255.255.0"
+gateway = "192.168.10.1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/1"
+b = "ISP G0/0/1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/0"
+b = "S1 G0/1"
+
+[[cable]]
+type = "straight"
+a = "PC-A NIC"
+b = "S1 F0/1"
+
+[[cable]]
+type = "straight"
+a = "PC-B NIC"
+b = "S1 F0/2"
+
+[[task]]
+text = "From PC-A, `ping 8.8.8.8`. R1 has a default route and the link is up, yet nothing comes back. The provider has no route to `192.168.10.0/24` and never will."
+hint = "Private addresses are not routed on the internet. The reply has nowhere to go."
+check = { tried = { from = "PC-A", to = "8.8.8.8" } }
+
+[[task]]
+text = "Console into R1 and mark the two sides: `ip nat inside` on the office interface, `ip nat outside` on the provider interface."
+hint = "`interface g0/0/0`, `ip nat inside`; `interface g0/0/1`, `ip nat outside`. NAT does nothing until it knows which way is which."
+check = { console = "R1" }
+
+[[task]]
+text = "Translate the whole office onto the outside interface's single address with **PAT**, then ping again from PC-A."
+hint = "`access-list 1 permit 192.168.10.0 0.0.0.255`, then `ip nat inside source list 1 interface g0/0/1 overload`. The `overload` is what shares one address with many hosts."
+check = { nat = { device = "R1", dynamic = true } }
+
+[[task]]
+text = "Ping `8.8.8.8` from PC-B too, then run `show ip nat translations` on R1: two hosts, one public address, different port numbers."
+hint = "`show ip nat statistics` counts the hits. The port number is how the router tells the two conversations apart."
+check = { pinged = { from = "PC-B", to = "8.8.8.8" } }

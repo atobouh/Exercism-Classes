@@ -1,0 +1,127 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "srwe-14-which-route-wins"
+title = "Which route wins"
+summary = "Two routes that both cover the same address, one wider than the other. Write them both and watch the router pick the longer match every time."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4351"
+x = -80
+y = -400
+config = """
+interface g0/0/0
+ ip address 192.168.1.1 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 10.0.0.1 255.255.255.252
+ no shutdown
+interface g0/0/2
+ ip address 10.0.1.1 255.255.255.252
+ no shutdown
+"""
+
+[[device]]
+id = "R2"
+model = "ISR4351"
+x = -420
+y = -140
+config = """
+interface g0/0/1
+ ip address 10.0.0.2 255.255.255.252
+ no shutdown
+interface g0/0/2
+ ip address 192.168.3.1 255.255.255.128
+ no shutdown
+ip route 192.168.1.0 255.255.255.0 10.0.0.1
+"""
+
+[[device]]
+id = "R3"
+model = "ISR4351"
+x = 260
+y = -140
+config = """
+interface g0/0/1
+ ip address 10.0.1.2 255.255.255.252
+ no shutdown
+interface g0/0/2
+ ip address 192.168.3.129 255.255.255.128
+ no shutdown
+ip route 192.168.1.0 255.255.255.0 10.0.1.1
+"""
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -80
+y = -200
+ip = "192.168.1.10"
+mask = "255.255.255.0"
+gateway = "192.168.1.1"
+
+[[device]]
+id = "SRV-LOW"
+model = "Server"
+x = -440
+y = 160
+ip = "192.168.3.10"
+mask = "255.255.255.128"
+gateway = "192.168.3.1"
+
+[[device]]
+id = "SRV-HIGH"
+model = "Server"
+x = 280
+y = 160
+ip = "192.168.3.130"
+mask = "255.255.255.128"
+gateway = "192.168.3.129"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/1"
+b = "R2 G0/0/1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/2"
+b = "R3 G0/0/1"
+
+[[cable]]
+type = "straight"
+a = "PC-A NIC"
+b = "R1 G0/0/0"
+
+[[cable]]
+type = "straight"
+a = "SRV-LOW NIC"
+b = "R2 G0/0/2"
+
+[[cable]]
+type = "straight"
+a = "SRV-HIGH NIC"
+b = "R3 G0/0/2"
+
+[[task]]
+text = "`192.168.3.0/24` is split in half: the low half lives behind R2, the high half behind R3. Console into R1."
+check = { console = "R1" }
+
+[[task]]
+text = "Write the **wide** route first: all of `192.168.3.0/24` through R2 at `10.0.0.2`."
+hint = "`ip route 192.168.3.0 255.255.255.0 10.0.0.2`."
+check = { route = { device = "R1", to = "192.168.3.10", proto = "static" } }
+
+[[task]]
+text = "Check that PC-A reaches `192.168.3.10`, the server behind R2."
+check = { reach = { from = "PC-A", to = "192.168.3.10" } }
+
+[[task]]
+text = "Now add the **narrow** route: `192.168.3.128/25` through R3 at `10.0.1.2`. Both routes match `192.168.3.130`, but only one is used."
+hint = "`ip route 192.168.3.128 255.255.255.128 10.0.1.2`. The longer prefix wins, whatever order you typed them in."
+check = { reach = { from = "PC-A", to = "192.168.3.130" } }
+
+[[task]]
+text = "Prove both halves work at once: ping `192.168.3.10` from PC-A, then `192.168.3.130`. `show ip route` lists the two entries side by side."
+check = { pinged = { from = "PC-A", to = "192.168.3.130" } }

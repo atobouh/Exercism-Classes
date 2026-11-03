@@ -1,0 +1,97 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "ensa-06-reach-the-server-from-outside"
+title = "Reach the server from outside"
+summary = "PAT lets the office out but nothing in. The web server needs a public address of its own, mapped one-to-one, so people outside can start the conversation."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4321"
+x = -100
+y = -300
+config = """
+interface g0/0/0
+ ip address 192.168.10.1 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 203.0.113.2 255.255.255.0
+ no shutdown
+"""
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -420
+y = -60
+config = """
+interface fa0/1
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "S2"
+model = "WS-C2960+24TC-L"
+x = 240
+y = -60
+config = """
+interface fa0/1
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "WEB"
+model = "Server"
+x = -440
+y = 200
+ip = "192.168.10.50"
+mask = "255.255.255.0"
+gateway = "192.168.10.1"
+
+[[device]]
+id = "VISITOR"
+model = "PC"
+x = 280
+y = 200
+ip = "203.0.113.50"
+mask = "255.255.255.0"
+gateway = "203.0.113.2"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/0"
+b = "S1 G0/1"
+
+[[cable]]
+type = "straight"
+a = "WEB NIC"
+b = "S1 F0/1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/1"
+b = "S2 G0/1"
+
+[[cable]]
+type = "straight"
+a = "VISITOR NIC"
+b = "S2 F0/1"
+
+[[task]]
+text = "The server is to be published at `203.0.113.10`. From VISITOR, `ping 203.0.113.10` — nobody answers, because nothing owns that address yet."
+hint = "The address is inside the outside network, but no interface or mapping claims it."
+check = { tried = { from = "VISITOR", to = "203.0.113.10" } }
+
+[[task]]
+text = "Console into R1 and mark the interfaces: `ip nat inside` on `G0/0/0`, `ip nat outside` on `G0/0/1`."
+check = { console = "R1" }
+
+[[task]]
+text = "Map the server one-to-one: inside `192.168.10.50` becomes outside `203.0.113.10`. Then ping it again from VISITOR."
+hint = "`ip nat inside source static 192.168.10.50 203.0.113.10`. A static mapping is permanent and works in both directions, which is why traffic can start from outside."
+check = { nat = { device = "R1" } }
+
+[[task]]
+text = "Confirm it: VISITOR reaches `203.0.113.10` and the entry is in the table."
+hint = "`show ip nat translations` shows the inside local and inside global pair with no port numbers — that is what makes it a one-to-one map."
+check = { pinged = { from = "VISITOR", to = "203.0.113.10" } }

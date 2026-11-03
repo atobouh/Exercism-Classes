@@ -1,0 +1,97 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "ensa-12-the-branch-is-down"
+title = "The branch is down"
+summary = "The branch office cannot reach the head office server. Two separate faults are in the way, one routing and one filtering. Find them in order and prove each fix."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4351"
+x = -400
+y = -340
+config = """
+interface g0/0/0
+ ip address 192.168.10.1 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 10.0.0.1 255.255.255.252
+ no shutdown
+router ospf 1
+ router-id 1.1.1.1
+ network 192.168.10.0 0.0.0.255 area 0
+ network 10.0.0.0 0.0.0.3 area 0
+access-list 20 deny 192.168.20.0 0.0.0.255
+access-list 20 permit any
+interface g0/0/0
+ ip access-group 20 out
+"""
+
+[[device]]
+id = "R2"
+model = "ISR4351"
+x = 240
+y = -340
+config = """
+interface g0/0/0
+ ip address 192.168.20.1 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 10.0.0.2 255.255.255.252
+ no shutdown
+router ospf 1
+ router-id 2.2.2.2
+ network 10.0.0.0 0.0.0.3 area 0
+"""
+
+[[device]]
+id = "SERVER"
+model = "Server"
+x = -440
+y = 120
+ip = "192.168.10.50"
+mask = "255.255.255.0"
+gateway = "192.168.10.1"
+
+[[device]]
+id = "PC-BRANCH"
+model = "PC"
+x = 280
+y = 120
+ip = "192.168.20.10"
+mask = "255.255.255.0"
+gateway = "192.168.20.1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/1"
+b = "R2 G0/0/1"
+
+[[cable]]
+type = "straight"
+a = "SERVER NIC"
+b = "R1 G0/0/0"
+
+[[cable]]
+type = "straight"
+a = "PC-BRANCH NIC"
+b = "R2 G0/0/0"
+
+[[task]]
+text = "From PC-BRANCH, `ping 192.168.10.50`. It fails. Start at the routers: are they even neighbours?"
+hint = "`show ip ospf neighbor` on either router. The adjacency is fine — the fault is further in."
+check = { tried = { from = "PC-BRANCH", to = "192.168.10.50" } }
+
+[[task]]
+text = "**Fault one.** R1 has no route to the branch LAN, because R2 never advertises it. Add the missing `network` statement on R2 for `192.168.20.0/24` in area 0."
+hint = "`router ospf 1`, then `network 192.168.20.0 0.0.0.255 area 0`. Compare `show ip protocols` on both routers."
+check = { route = { device = "R1", to = "192.168.20.10", proto = "ospf" } }
+
+[[task]]
+text = "**Fault two.** The route is there and the ping still fails. Something on R1 is dropping it: find the access list and fix it so the branch is allowed through."
+hint = "`show ip interface g0/0/0` names the outbound list; `show access-lists` shows list 20 denying the branch. Remove the deny, or drop the list from the interface with `no ip access-group 20 out`."
+check = { reach = { from = "PC-BRANCH", to = "192.168.10.50" } }
+
+[[task]]
+text = "Prove it both ways: ping the server from the branch, then the branch PC from the server."
+check = { pinged = { from = "SERVER", to = "192.168.20.10" } }

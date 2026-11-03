@@ -1,0 +1,86 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "itn-13-how-far-does-it-get"
+title = "How far does it get"
+summary = "A ping that fails across two routers. Use what ICMP tells you, find the hop with no way back, and write the two routes that fix it."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4321"
+x = -340
+y = -300
+config = """
+interface g0/0/0
+ ip address 192.168.1.1 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 10.0.0.1 255.255.255.252
+ no shutdown
+"""
+
+[[device]]
+id = "R2"
+model = "ISR4321"
+x = 240
+y = -300
+config = """
+interface g0/0/0
+ ip address 192.168.2.1 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 10.0.0.2 255.255.255.252
+ no shutdown
+"""
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -380
+y = 140
+ip = "192.168.1.10"
+mask = "255.255.255.0"
+gateway = "192.168.1.1"
+
+[[device]]
+id = "PC-B"
+model = "PC"
+x = 280
+y = 140
+ip = "192.168.2.10"
+mask = "255.255.255.0"
+gateway = "192.168.2.1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/1"
+b = "R2 G0/0/1"
+
+[[cable]]
+type = "straight"
+a = "PC-A NIC"
+b = "R1 G0/0/0"
+
+[[cable]]
+type = "straight"
+a = "PC-B NIC"
+b = "R2 G0/0/0"
+
+[[task]]
+text = "From PC-A, `ping 192.168.2.10`. It fails. Then run `tracert 192.168.2.10` and see which hop answers last."
+hint = "Double-click PC-A for its command prompt. The last hop that answers is the last router with a route."
+check = { tried = { from = "PC-A", to = "192.168.2.10" } }
+
+[[task]]
+text = "R1 knows its own two networks and nothing else. Console in and give it a route to `192.168.2.0/24` through R2."
+hint = "`ip route 192.168.2.0 255.255.255.0 10.0.0.2`. Console in from PC-A."
+check = { route = { device = "R1", to = "192.168.2.10", proto = "static" } }
+
+[[task]]
+text = "R2 has the same gap in the other direction. Give it a route back to `192.168.1.0/24`."
+hint = "A reply needs a route too. Without this, the ping leaves but never comes home."
+check = { route = { device = "R2", to = "192.168.1.10", proto = "static" } }
+
+[[task]]
+text = "Ping again from PC-A. Now `tracert` shows both routers and the PC at the end."
+check = { pinged = { from = "PC-A", to = "192.168.2.10" } }

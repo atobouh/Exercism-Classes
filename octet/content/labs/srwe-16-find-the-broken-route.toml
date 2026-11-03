@@ -1,0 +1,109 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "srwe-16-find-the-broken-route"
+title = "Find the broken route"
+summary = "Someone built this network and left. Nothing reaches the far office. Every interface is up and every route is written — one of them is simply wrong."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4321"
+x = -440
+y = -300
+config = """
+interface g0/0/0
+ ip address 192.168.1.1 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 10.0.0.1 255.255.255.252
+ no shutdown
+ip route 192.168.3.0 255.255.255.0 10.0.0.6
+"""
+
+[[device]]
+id = "R2"
+model = "ISR4351"
+x = -80
+y = -300
+config = """
+interface g0/0/1
+ ip address 10.0.0.2 255.255.255.252
+ no shutdown
+interface g0/0/2
+ ip address 10.0.1.1 255.255.255.252
+ no shutdown
+ip route 192.168.1.0 255.255.255.0 10.0.0.1
+ip route 192.168.3.0 255.255.255.0 10.0.1.2
+"""
+
+[[device]]
+id = "R3"
+model = "ISR4321"
+x = 280
+y = -300
+config = """
+interface g0/0/0
+ ip address 192.168.3.1 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 10.0.1.2 255.255.255.252
+ no shutdown
+ip route 192.168.1.0 255.255.255.0 10.0.1.1
+"""
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -440
+y = 140
+ip = "192.168.1.10"
+mask = "255.255.255.0"
+gateway = "192.168.1.1"
+
+[[device]]
+id = "PC-C"
+model = "PC"
+x = 280
+y = 140
+ip = "192.168.3.10"
+mask = "255.255.255.0"
+gateway = "192.168.3.1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/1"
+b = "R2 G0/0/1"
+
+[[cable]]
+type = "straight"
+a = "R2 G0/0/2"
+b = "R3 G0/0/1"
+
+[[cable]]
+type = "straight"
+a = "PC-A NIC"
+b = "R1 G0/0/0"
+
+[[cable]]
+type = "straight"
+a = "PC-C NIC"
+b = "R3 G0/0/0"
+
+[[task]]
+text = "From PC-A, `ping 192.168.3.10`. It fails. Work down the path instead of guessing: ping the gateway, then the far side of each link."
+hint = "`192.168.1.1` works, so the PC and its switch are fine. Carry on outward."
+check = { tried = { from = "PC-A", to = "192.168.3.10" } }
+
+[[task]]
+text = "Console into R1 and read `show ip route` against `show ip interface brief`. The route to the far office names a next hop that is not on any of R1's networks."
+hint = "R1's link to R2 is `10.0.0.0/30`: only `10.0.0.1` and `10.0.0.2` exist on it. The route points somewhere else entirely."
+check = { console = "R1" }
+
+[[task]]
+text = "Remove the wrong route and write the right one. The next hop has to be R2's address on the link R1 actually shares with it."
+hint = "`no ip route 192.168.3.0 255.255.255.0 10.0.0.6`, then `ip route 192.168.3.0 255.255.255.0 10.0.0.2`."
+check = { reach = { from = "PC-A", to = "192.168.3.10" } }
+
+[[task]]
+text = "Ping again from PC-A to confirm it, and once more from PC-C back the other way."
+check = { pinged = { from = "PC-C", to = "192.168.1.10" } }

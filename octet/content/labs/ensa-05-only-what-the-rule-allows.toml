@@ -1,0 +1,85 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "ensa-05-only-what-the-rule-allows"
+title = "Only what the rule allows"
+summary = "A standard list is too blunt here: block the contractors' pings at the server without cutting off anything else they are entitled to. That needs an extended list."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4351"
+x = -80
+y = -400
+config = """
+interface g0/0/0
+ ip address 192.168.10.1 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 192.168.20.1 255.255.255.0
+ no shutdown
+interface g0/0/2
+ ip address 192.168.30.1 255.255.255.0
+ no shutdown
+"""
+
+[[device]]
+id = "PC-STAFF"
+model = "PC"
+x = -460
+y = -80
+ip = "192.168.10.10"
+mask = "255.255.255.0"
+gateway = "192.168.10.1"
+
+[[device]]
+id = "PC-CONTRACT"
+model = "PC"
+x = -80
+y = 180
+ip = "192.168.20.10"
+mask = "255.255.255.0"
+gateway = "192.168.20.1"
+
+[[device]]
+id = "FILES"
+model = "Server"
+x = 320
+y = -80
+ip = "192.168.30.50"
+mask = "255.255.255.0"
+gateway = "192.168.30.1"
+
+[[cable]]
+type = "straight"
+a = "PC-STAFF NIC"
+b = "R1 G0/0/0"
+
+[[cable]]
+type = "straight"
+a = "PC-CONTRACT NIC"
+b = "R1 G0/0/1"
+
+[[cable]]
+type = "straight"
+a = "FILES NIC"
+b = "R1 G0/0/2"
+
+[[task]]
+text = "Console into R1. The brief: contractors must not probe the file server with ICMP, but must keep reaching every other network."
+hint = "A standard list matching the contractor subnet would cut off everything, which is why this one is extended."
+check = { console = "R1" }
+
+[[task]]
+text = "Write an **extended** list named `CONTRACT`: deny `icmp` from the contractor network to the file server host, then permit `ip any any`. Apply it inbound on the contractor interface."
+hint = "`ip access-list extended CONTRACT`, `deny icmp 192.168.20.0 0.0.0.255 host 192.168.30.50`, `permit ip any any`. Then `interface g0/0/1`, `ip access-group CONTRACT in`."
+check = { blocked = { from = "PC-CONTRACT", to = "192.168.30.50" } }
+
+[[task]]
+text = "The contractors must still reach the staff network. Check that a ping from PC-CONTRACT to PC-STAFF still gets through."
+hint = "This is what the extended list buys you: the source alone was never enough to decide."
+check = { reach = { from = "PC-CONTRACT", to = "192.168.10.10" } }
+
+[[task]]
+text = "And staff are untouched: PC-STAFF still reaches the file server."
+hint = "`show ip interface g0/0/1` names the inbound list, and `show access-lists` shows which line is matching."
+check = { reach = { from = "PC-STAFF", to = "192.168.30.50" } }

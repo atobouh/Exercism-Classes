@@ -91,7 +91,7 @@ srwe-03-router-on-a-stick
 
 Every question you answer becomes a review card. A wrong answer also goes into "Things I got wrong".
 
-A lab is a TOML file in `content/labs/`: devices with their starting configuration (real IOS commands), the cables between them, and tasks with checks (`ping`, `no_ping`, `vlan_exists`, `trunk`, `access`, `iface_up`). See `content/labs/srwe-03-router-on-a-stick.toml`.
+A lab is a TOML file in `content/labs/`: devices with their starting configuration (real IOS commands), the cables between them, and tasks with checks (`console`, `address`, `pc`, `cabled`, `link`, `vlan`, `trunk`, `tried`, `pinged`, `reach`, `dhcp`, `ospf`, `route`, `blocked`, `nat`, `wifi`). The chapters ship 27 of them, one or two per topic that has something to build. See `content/labs/srwe-03-router-on-a-stick.toml` and the bench README for the format.
 
 ## Tests
 
@@ -105,8 +105,13 @@ The bench engine and the open lab have their own:
 
 ```
 node app/ui/bench/test/engine.test.mjs          # the network engine, no browser
+node app/ui/bench/test/labs.test.mjs            # every shipped lab, solved from a script
 cargo build -p octet-api --features dev-server
 node app/test/labs.e2e.mjs                      # the reader, the drawer, build a lab, ping, simulate, export, open it again (needs Playwright)
 ```
+
+Every lab in `content/labs/` is solved by a script in `app/ui/bench/test/solutions.mjs`, and
+the test insists all of its tasks pass. A lab with no solution, or one whose tasks do not all
+pass, fails the build, so a lab can never ship unfinishable.
 
 Labs you build in the Labs view are saved as `labs/<id>.json` next to your data file, and shared as `.octet-lab` files.

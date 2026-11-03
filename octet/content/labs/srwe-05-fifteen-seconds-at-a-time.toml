@@ -1,0 +1,61 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "srwe-05-fifteen-seconds-at-a-time"
+title = "Fifteen seconds at a time"
+summary = "Plug in a port and watch spanning tree decide whether it is safe to use. Listening, learning, forwarding — and why portfast exists."
+booted = true
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -400
+y = -120
+config = """
+interface g0/1
+ switchport mode trunk
+"""
+
+[[device]]
+id = "S2"
+model = "WS-C2960+24TC-L"
+x = 220
+y = -120
+config = """
+interface g0/1
+ switchport mode trunk
+"""
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -360
+y = 200
+ip = "192.168.1.10"
+mask = "255.255.255.0"
+
+[[device]]
+id = "PC-B"
+model = "PC"
+x = 260
+y = 200
+ip = "192.168.1.11"
+mask = "255.255.255.0"
+
+[[task]]
+text = "Console into S1 and leave `show spanning-tree` ready. You will run it as the ports come up."
+hint = "Console cable from PC-A's COM1 into S1's CONSOLE port."
+check = { console = "S1" }
+
+[[task]]
+text = "Link S1 `G0/1` to S2 `G0/1`. The light goes **amber**: the port is listening, not forwarding."
+hint = "15 seconds listening, then 15 learning, then forwarding. Run `show spanning-tree` while you wait."
+check = { link = { a = "S1 G0/1", b = "S2 G0/1" } }
+
+[[task]]
+text = "Cable both PCs to their switches."
+check = { cabled = [["PC-A NIC", "S1"], ["PC-B NIC", "S2"]] }
+
+[[task]]
+text = "Ping PC-B from PC-A straight away. It fails, because three ports are still working out the topology. Wait for green, then ping again."
+hint = "An access port with a PC on it can skip the wait: `interface fa0/1`, `spanning-tree portfast`. Never do that on a port facing another switch."
+check = { pinged = { from = "PC-A", to = "192.168.1.11" } }

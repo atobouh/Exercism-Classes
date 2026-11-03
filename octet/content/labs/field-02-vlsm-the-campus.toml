@@ -1,0 +1,73 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "field-02-vlsm-the-campus"
+title = "One block, three departments"
+summary = "Sales needs 100 addresses, Engineering 50, Admin 20, and you have a single /24. Size each subnet to the department instead of splitting evenly, then address the campus from your own plan."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4351"
+x = -80
+y = -400
+
+[[device]]
+id = "PC-SALES"
+model = "PC"
+x = -460
+y = -60
+
+[[device]]
+id = "PC-ENG"
+model = "PC"
+x = -80
+y = 180
+
+[[device]]
+id = "PC-ADMIN"
+model = "PC"
+x = 320
+y = -60
+
+[[cable]]
+type = "straight"
+a = "PC-SALES NIC"
+b = "R1 G0/0/0"
+
+[[cable]]
+type = "straight"
+a = "PC-ENG NIC"
+b = "R1 G0/0/1"
+
+[[cable]]
+type = "straight"
+a = "PC-ADMIN NIC"
+b = "R1 G0/0/2"
+
+[[task]]
+text = "Work the plan out first, largest department first, from `192.168.100.0/24`. Sales takes 100 hosts, so it needs a `/25`. Give R1's `G0/0/0` the first usable address of that block."
+hint = "A /25 holds 126 usable addresses. Sales is 192.168.100.0/25, so the gateway is 192.168.100.1 with mask 255.255.255.128."
+check = { address = { device = "R1", iface = "g0/0/0", ip = "192.168.100.1", mask = "255.255.255.128", up = true } }
+
+[[task]]
+text = "Engineering comes next with 50 hosts, so a `/26`. It starts where Sales ended. Address `G0/0/1` as its gateway."
+hint = "Sales ends at 192.168.100.127, so Engineering is 192.168.100.128/26: gateway 192.168.100.129, mask 255.255.255.192."
+check = { address = { device = "R1", iface = "g0/0/1", ip = "192.168.100.129", mask = "255.255.255.192", up = true } }
+
+[[task]]
+text = "Admin needs 20 hosts, so a `/27`. Address `G0/0/2` as its gateway."
+hint = "Engineering ends at 192.168.100.191, so Admin is 192.168.100.192/27: gateway 192.168.100.193, mask 255.255.255.224. That still leaves 192.168.100.224 onwards free for WAN links."
+check = { address = { device = "R1", iface = "g0/0/2", ip = "192.168.100.193", mask = "255.255.255.224", up = true } }
+
+[[task]]
+text = "Put PC-SALES in its subnet as `192.168.100.10`, with the right mask and gateway."
+check = { pc = { device = "PC-SALES", ip = "192.168.100.10", mask = "255.255.255.128", gateway = "192.168.100.1" } }
+
+[[task]]
+text = "Put PC-ADMIN in its subnet as `192.168.100.200`. The mask is the part people get wrong here."
+hint = "A /27 is 255.255.255.224. With a /24 mask the PC would think Admin and Sales share one network."
+check = { pc = { device = "PC-ADMIN", ip = "192.168.100.200", mask = "255.255.255.224", gateway = "192.168.100.193" } }
+
+[[task]]
+text = "From PC-SALES, `ping 192.168.100.200`. Three differently sized subnets out of one /24, and no address wasted."
+check = { pinged = { from = "PC-SALES", to = "192.168.100.200" } }

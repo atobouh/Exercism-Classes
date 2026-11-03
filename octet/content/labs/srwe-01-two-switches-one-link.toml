@@ -1,0 +1,48 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "srwe-01-two-switches-one-link"
+title = "Two switches, one link"
+summary = "A pair of switches out of the box. Name them, give each a management address on VLAN 1, link them, and reach one from the other."
+booted = false
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -400
+y = -80
+
+[[device]]
+id = "S2"
+model = "WS-C2960+24TC-L"
+x = 220
+y = -80
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -360
+y = 200
+
+[[task]]
+text = "A switch out of the box has no address either. Console into S1 from PC-A."
+hint = "Console cable, PC-A's COM1 to S1's CONSOLE port."
+check = { console = "S1" }
+
+[[task]]
+text = "A switch is managed over a **switched virtual interface**, not a physical port. Give S1 `interface vlan 1` the address `192.168.1.2 255.255.255.0` and bring it up."
+hint = "`configure terminal`, `interface vlan 1`, `ip address 192.168.1.2 255.255.255.0`, `no shutdown`."
+check = { address = { device = "S1", iface = "vlan 1", ip = "192.168.1.2", mask = "255.255.255.0", up = true } }
+
+[[task]]
+text = "Do the same on S2 with `192.168.1.3 255.255.255.0`."
+hint = "Move the console cable to S2, or cable a second one."
+check = { address = { device = "S2", iface = "vlan 1", ip = "192.168.1.3", mask = "255.255.255.0", up = true } }
+
+[[task]]
+text = "Link the two switches, `G0/1` to `G0/1`."
+check = { link = { a = "S1 G0/1", b = "S2 G0/1" } }
+
+[[task]]
+text = "From S1, `ping 192.168.1.3`. The first packet may be lost to ARP, and the link needs half a minute of spanning tree before anything crosses it."
+hint = "`.!!!!` means the first packet went while ARP was still resolving. Five dots means the port is not forwarding yet."
+check = { pinged = { from = "S1", to = "192.168.1.3" } }

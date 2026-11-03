@@ -1,0 +1,100 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "ensa-01-neighbours-meet"
+title = "Neighbours meet"
+summary = "Two routers already speak OSPF across a shared segment. Bring a third into the area and watch the adjacencies form, the election run, and the routes arrive on their own."
+booted = true
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -80
+y = -120
+
+[[device]]
+id = "R1"
+model = "ISR4321"
+x = -460
+y = -340
+config = """
+interface g0/0/0
+ ip address 10.0.0.1 255.255.255.0
+ no shutdown
+interface loopback 0
+ ip address 1.1.1.1 255.255.255.255
+router ospf 1
+ router-id 1.1.1.1
+ network 10.0.0.0 0.0.0.255 area 0
+ network 1.1.1.1 0.0.0.0 area 0
+"""
+
+[[device]]
+id = "R2"
+model = "ISR4321"
+x = 300
+y = -340
+config = """
+interface g0/0/0
+ ip address 10.0.0.2 255.255.255.0
+ no shutdown
+interface loopback 0
+ ip address 2.2.2.2 255.255.255.255
+router ospf 1
+ router-id 2.2.2.2
+ network 10.0.0.0 0.0.0.255 area 0
+ network 2.2.2.2 0.0.0.0 area 0
+"""
+
+[[device]]
+id = "R3"
+model = "ISR4321"
+x = -80
+y = 160
+config = """
+interface g0/0/0
+ ip address 10.0.0.3 255.255.255.0
+ no shutdown
+interface loopback 0
+ ip address 3.3.3.3 255.255.255.255
+"""
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -460
+y = 160
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/0"
+b = "S1 F0/1"
+
+[[cable]]
+type = "straight"
+a = "R2 G0/0/0"
+b = "S1 F0/2"
+
+[[cable]]
+type = "straight"
+a = "R3 G0/0/0"
+b = "S1 F0/3"
+
+[[task]]
+text = "R3 is cabled and addressed but silent. Console into it from PC-A."
+hint = "Console cable, PC-A's COM1 to R3's CONSOLE port."
+check = { console = "R3" }
+
+[[task]]
+text = "Start OSPF on R3: process `1`, router ID `3.3.3.3`, and advertise both `10.0.0.0/24` and its loopback into **area 0**."
+hint = "`router ospf 1`, `router-id 3.3.3.3`, `network 10.0.0.0 0.0.0.255 area 0`, `network 3.3.3.3 0.0.0.0 area 0`. IOS warns that the router ID needs a reload: leave configuration mode and run `clear ip ospf process`, or the neighbours stall at INIT."
+check = { ospf = { device = "R3", neighbors = 2 } }
+
+[[task]]
+text = "Run `show ip ospf neighbor` on R3. Both neighbours reach FULL, and one of the three is the DR for this segment, chosen by the highest router ID."
+hint = "On a multi-access segment OSPF elects a DR and a BDR. R3's `3.3.3.3` is the highest ID here, but the election already happened, so the sitting DR keeps the job."
+check = { ospf = { device = "R1", neighbors = 2 } }
+
+[[task]]
+text = "R3 typed no routes, yet it can reach R1's loopback. Ping `1.1.1.1` from R3."
+hint = "`show ip route` on R3 — the `O` lines were learned, not written."
+check = { pinged = { from = "R3", to = "1.1.1.1" } }

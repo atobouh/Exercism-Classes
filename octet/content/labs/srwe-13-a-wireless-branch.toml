@@ -1,0 +1,78 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "srwe-13-a-wireless-branch"
+title = "A wireless branch"
+summary = "An access point, a laptop and a phone. Broadcast a protected SSID, join both clients to it, and let them pick up addresses from the router."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4321"
+x = -80
+y = -380
+config = """
+interface g0/0/0
+ ip address 192.168.30.1 255.255.255.0
+ no shutdown
+ip dhcp excluded-address 192.168.30.1 192.168.30.9
+ip dhcp pool WIFI
+ network 192.168.30.0 255.255.255.0
+ default-router 192.168.30.1
+"""
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -80
+y = -160
+config = """
+interface fa0/5
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "AP1"
+model = "C9120AXI"
+x = -100
+y = 40
+
+[[device]]
+id = "LAPTOP"
+model = "Laptop-WiFi"
+x = -420
+y = 240
+dhcp = true
+
+[[device]]
+id = "PHONE"
+model = "Smartphone"
+x = 220
+y = 240
+dhcp = true
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/0"
+b = "S1 G0/1"
+
+[[task]]
+text = "Cable the access point's `G0` port into S1. An AP is a bridge: the radio on one side, Ethernet on the other."
+check = { cabled = [["AP1 G0", "S1"]] }
+
+[[task]]
+text = "Open AP1 and broadcast the SSID `BRANCH-WIFI` with the WPA2 key `coffee-and-cables`. Then join the laptop to the same SSID with the same key."
+hint = "A WPA2 key is at least eight characters. The client must match the SSID *and* the key, or it never associates."
+check = { wifi = { device = "LAPTOP" } }
+
+[[task]]
+text = "Join the phone to the same network. A dashed line on the board shows who has associated with the access point."
+check = { wifi = { device = "PHONE" } }
+
+[[task]]
+text = "Both clients are set to DHCP. Once associated, they should pick up addresses from R1's pool."
+hint = "`ipconfig /renew` on a client, then `show ip dhcp binding` on R1."
+check = { dhcp = { device = "LAPTOP" } }
+
+[[task]]
+text = "From the laptop, ping the gateway at `192.168.30.1`. Wireless traffic crosses the radio, the AP's Ethernet port and the switch before it reaches the router."
+check = { pinged = { from = "LAPTOP", to = "192.168.30.1" } }

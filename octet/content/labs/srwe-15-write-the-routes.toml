@@ -1,0 +1,106 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "srwe-15-write-the-routes"
+title = "Write the routes"
+summary = "Three routers in a line and two offices at the ends. The middle router knows everything; the two stub routers know nothing. One default route each."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4321"
+x = -440
+y = -300
+config = """
+interface g0/0/0
+ ip address 192.168.1.1 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 10.0.0.1 255.255.255.252
+ no shutdown
+"""
+
+[[device]]
+id = "R2"
+model = "ISR4351"
+x = -80
+y = -300
+config = """
+interface g0/0/1
+ ip address 10.0.0.2 255.255.255.252
+ no shutdown
+interface g0/0/2
+ ip address 10.0.1.1 255.255.255.252
+ no shutdown
+ip route 192.168.1.0 255.255.255.0 10.0.0.1
+ip route 192.168.3.0 255.255.255.0 10.0.1.2
+"""
+
+[[device]]
+id = "R3"
+model = "ISR4321"
+x = 280
+y = -300
+config = """
+interface g0/0/0
+ ip address 192.168.3.1 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 10.0.1.2 255.255.255.252
+ no shutdown
+"""
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -440
+y = 140
+ip = "192.168.1.10"
+mask = "255.255.255.0"
+gateway = "192.168.1.1"
+
+[[device]]
+id = "PC-C"
+model = "PC"
+x = 280
+y = 140
+ip = "192.168.3.10"
+mask = "255.255.255.0"
+gateway = "192.168.3.1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/1"
+b = "R2 G0/0/1"
+
+[[cable]]
+type = "straight"
+a = "R2 G0/0/2"
+b = "R3 G0/0/1"
+
+[[cable]]
+type = "straight"
+a = "PC-A NIC"
+b = "R1 G0/0/0"
+
+[[cable]]
+type = "straight"
+a = "PC-C NIC"
+b = "R3 G0/0/0"
+
+[[task]]
+text = "R2 in the middle already has a route to each office. Console into R1 and look at `show ip route`: two connected networks, nothing else."
+check = { console = "R1" }
+
+[[task]]
+text = "R1 has exactly one way out, so it needs no detail. Give it a **default route** to R2 at `10.0.0.2`."
+hint = "`ip route 0.0.0.0 0.0.0.0 10.0.0.2`. A stub router with one exit needs nothing more."
+check = { route = { device = "R1", to = "192.168.3.10", proto = "static" } }
+
+[[task]]
+text = "R3 is a stub too. Give it a default route to R2 at `10.0.1.1`."
+check = { route = { device = "R3", to = "192.168.1.10", proto = "static" } }
+
+[[task]]
+text = "From PC-A, `ping 192.168.3.10`. Three routers, four networks, and only two routes typed."
+hint = "If it fails one way only, one of the two default routes is missing or points at the wrong address."
+check = { pinged = { from = "PC-A", to = "192.168.3.10" } }
