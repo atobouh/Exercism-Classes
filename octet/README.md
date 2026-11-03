@@ -1,6 +1,6 @@
 # Octet
 
-A personal, offline CCNA desk: the courses as books on your shelf, a calm reader where you highlight and write your own notes and that can read each page aloud, collections of what you keep, spaced review, and labs on a live network map backed by a real simulator, with a simulation mode that shows every frame of a ping.
+A personal, offline CCNA desk: the courses as books on your shelf, a calm reader where you highlight and write your own notes and that can read each page aloud, collections of what you keep, spaced review, timed exam practice against the clock, and labs on a live network map backed by a real simulator, with a simulation mode that shows every frame of a ping.
 
 ## Run it on Windows
 
@@ -54,7 +54,7 @@ The natural voice is [Kokoro](https://huggingface.co/onnx-community/Kokoro-82M-v
 | Part | What it does |
 | --- | --- |
 | `crates/octet-sim` | The network simulator. Switches with VLANs, access ports and 802.1Q trunks; routers with subinterfaces and static routes; PCs with VPCS-style commands. An IOS-style console with abbreviations, modes, `?` help and IOS errors. Pings are worked out hop by hop, and a failure reports where and why it stopped. |
-| `crates/octet-core` | The library. Loads books and pages from `content/`, keeps everything that is yours in one JSON file, and schedules review. |
+| `crates/octet-core` | The library. Loads books and pages from `content/`, keeps everything that is yours in one JSON file, schedules review, and deals and marks exam practice. |
 | `crates/octet-api` | Every command the interface calls, behind one entry point. Used by the desktop app and the dev server. |
 | `app/src-tauri` | The desktop shell. |
 | `app/ui` | The interface: plain HTML, CSS and JavaScript, with the fonts bundled so nothing loads from the internet. `reader.js` reads pages aloud. |
@@ -108,6 +108,7 @@ node app/ui/bench/test/engine.test.mjs          # the network engine, no browser
 node app/ui/bench/test/labs.test.mjs            # every shipped lab, solved from a script
 cargo build -p octet-api --features dev-server
 node app/test/labs.e2e.mjs                      # the reader, the drawer, build a lab, ping, simulate, export, open it again (needs Playwright)
+node app/test/exam.e2e.mjs                      # pick a chapter, sit it against the clock, read the marking back (needs Playwright)
 ```
 
 Every lab in `content/labs/` is solved by a script in `app/ui/bench/test/solutions.mjs`, and

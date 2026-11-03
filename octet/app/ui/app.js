@@ -55,6 +55,7 @@
   const where = (...parts) => { $('#tbWhere').innerHTML = parts.filter(Boolean).map((p, i, a) => i === a.length - 1 ? `<b>${esc(p)}</b>` : `<span>${esc(p)}</span><span class="sep">/</span>`).join(''); };
   const show = (v, key) => {
     cur = v;
+    if (v !== 'exam') stopExam();
     if (v !== 'reading' && lb.classList.contains('focus')) setFocus(false);
     if (v !== 'reading') lb.dispatchEvent(new Event('octet-leave'));
     if (v === 'library') where('Library');
@@ -285,6 +286,177 @@
   };
   $('#focusBtn').addEventListener('click', () => setFocus(!lb.classList.contains('focus')));
   lb.addEventListener('click', e => { const el = e.target.closest('#course > *'); if (!el) return; $$('#course > .cur').forEach(x => x.classList.remove('cur')); el.classList.add('cur'); });
+
+  /* ---------- exam practice ---------- */
+  // Reading a page and answering as you go is one thing; forty questions
+  // against a clock is another, and it is the part people are unready for.
+  // A sitting shows nothing until the end, then everything, wrong ones first.
+  let EX = null, exClock = null;
+  const COUNTS = [10, 20, 40];
+  const exCount = () => { const n = +(store.get('octet-exam-count') || 20); return COUNTS.includes(n) ? n : 20; };
+  const mmss = s => `${Math.floor(s / 60)}:${String(Math.max(0, s) % 60).padStart(2, '0')}`;
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const markClass = (score, pass) => score == null ? '' : score >= pass ? ' pass' : ' fail';
+  const when = t => {
+    const days = Math.floor((Date.now() / 1000 - t) / 86400);
+    return days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
+  };
+
+  const openExam = safe(async () => {
+    stopExam();
+    const [sets, hist] = await Promise.all([api('exam_sets'), api('exam_history', { limit: 8 })]);
+    renderSets(sets, hist);
+    show('exam');
+    where('Exam practice');
+  });
+
+  const renderSets = (sets, hist) => {
+    const pass = sets.pass, n = exCount();
+    const row = (scope, no, title, questions, best, sittings) => {
+      const enough = questions > 0;
+      return `<button class="ex-row" type="button" data-sit="${esc(scope)}"${enough ? '' : ' disabled'}>
+        <span class="no">${esc(no)}</span>
+        <span class="ti">${esc(title)}</span>
+        <span class="qn">${questions ? plural(questions, 'question') : 'nothing to ask yet'}</span>
+        <span class="mark${markClass(best, pass)}${best == null ? ' none' : ''}">${best == null ? '' : best + '%'}</span>
+      </button>`;
+    };
+    const books = sets.books.map(b => `<section class="ex-book">
+      <h2><span class="spn c-${esc(b.cloth)}"></span>${esc(b.title)}
+        ${b.best == null ? '' : `<span class="mark${markClass(b.best, pass)} all">${b.best}%</span>`}</h2>
+      ${row(b.scope, '', `The whole book`, b.questions, b.best, b.sittings)}
+      ${b.chapters.map(c => row(c.scope, c.number, c.title, c.questions, c.best, c.sittings)).join('')}
+    </section>`).join('');
+    const past = hist.attempts.length
+      ? `<section class="ex-past"><h2>Your sittings</h2><ol>${hist.attempts.map(a => `<li>
+          <span class="mark${markClass(a.score, pass)}">${a.score}%</span>
+          <span class="t">${esc(a.title)}</span>
+          <span class="w">${a.correct}/${a.asked}${a.ran_out ? ' · ran out' : ''} · ${mmss(a.seconds)}</span>
+          <span class="w">${esc(when(a.finished))}</span>
+        </li>`).join('')}</ol></section>`
+      : '';
+    $('#examIn').className = 'exam-in';
+    $('#examIn').innerHTML = `<div class="lib-head">
+        <h1>Exam practice</h1>
+        <p>A timed set drawn from what the books ask, a minute a question, and no feedback until you finish. ${pass}% is a pass. Every answer still counts towards your review.</p>
+      </div>
+      <div class="ex-len"><span>Questions a sitting</span><div class="ex-seg" role="group" aria-label="Questions a sitting">${COUNTS.map(c => `<button type="button" data-count="${c}" aria-pressed="${c === n}">${c}</button>`).join('')}</div><span>${mmss(n * sets.each)} on the clock</span></div>
+      ${books}${past}`;
+  };
+
+  const stopClock = () => { clearInterval(exClock); exClock = null; };
+  /// Leaving the view abandons the sitting: a paused exam isn't an exam.
+  const stopExam = () => { stopClock(); EX = null; };
+  const startClock = () => {
+    stopClock();
+    exClock = setInterval(() => {
+      if (!EX) return stopClock();
+      EX.left--;
+      const c = $('#exClock');
+      if (c) { c.textContent = mmss(EX.left); c.classList.toggle('low', EX.left <= 60); }
+      if (EX.left <= 0) { stopClock(); finishExam(true); }
+    }, 1000);
+  };
+
+  const startExam = safe(async scope => {
+    const paper = await api('exam_start', { scope, count: exCount() });
+    EX = { ...paper, i: 0, picks: {}, left: paper.limit };
+    renderSit();
+    startClock();
+  });
+
+  const renderSit = () => {
+    const q = EX.questions[EX.i], picked = EX.picks[q.card] || [];
+    const last = EX.i === EX.questions.length - 1;
+    const answered = EX.questions.filter(x => (EX.picks[x.card] || []).length).length;
+    $('#examIn').className = 'exam-in sitting';
+    $('#examIn').innerHTML = `<div class="ex-sit">
+      <div class="ex-top">
+        <span>${esc(EX.title)} · question ${EX.i + 1} of ${EX.questions.length}</span>
+        <span class="clock${EX.left <= 60 ? ' low' : ''}" id="exClock">${mmss(EX.left)}</span>
+      </div>
+      <div class="ex-bar"><i style="width:${(EX.i / EX.questions.length) * 100}%"></i></div>
+      <p class="ex-q">${esc(q.prompt)}</p>
+      ${q.pick > 1 ? `<p class="ex-pick">Choose ${q.pick}.</p>` : ''}
+      <div class="ex-opts">${q.options.map((o, i) => `<button type="button" data-opt="${i}" aria-pressed="${picked.includes(i)}"><span class="k">${i + 1}</span><span>${esc(o)}</span></button>`).join('')}</div>
+      <div class="ex-acts">
+        <button class="btn ghost" type="button" data-leave="1">Stop</button>
+        <span class="sp"></span>
+        <span class="ex-pick">${answered} of ${EX.questions.length} answered</span>
+        ${EX.i > 0 ? '<button class="btn line" type="button" data-step="-1">Back</button>' : ''}
+        <button class="btn pri" type="button" data-step="1">${last ? 'Finish' : 'Next'} <span class="k">↵</span></button>
+      </div>
+    </div>`;
+    // Re-rendering throws focus back to the document, and a sitting is meant
+    // to be answerable from the keyboard, so take it back.
+    lb.focus({ preventScroll: true });
+  };
+
+  const pickOpt = i => {
+    const q = EX.questions[EX.i], had = EX.picks[q.card] || [];
+    if (q.pick > 1) {
+      const next = had.includes(i) ? had.filter(x => x !== i) : [...had, i];
+      EX.picks[q.card] = next.slice(-q.pick).sort((a, b) => a - b);
+    } else {
+      EX.picks[q.card] = had.includes(i) ? [] : [i];
+    }
+    renderSit();
+  };
+  const stepExam = d => {
+    if (d > 0 && EX.i === EX.questions.length - 1) return finishExam(false);
+    EX.i = Math.min(EX.questions.length - 1, Math.max(0, EX.i + d));
+    renderSit();
+  };
+
+  const finishExam = safe(async ranOut => {
+    if (!EX) return;
+    stopClock();
+    const answers = EX.questions.map(q => ({ card: q.card, choices: EX.picks[q.card] || [] }));
+    const out = await api('exam_grade', { scope: EX.scope, seconds: Math.max(0, EX.limit - EX.left), ran_out: !!ranOut, answers });
+    EX = null;
+    renderResults(out);
+    await refresh(); // the sitting fed the review pile
+  });
+
+  const renderResults = r => {
+    const wrong = r.results.filter(x => !x.correct).length;
+    const item = x => `<article class="ex-item ${x.correct ? 'good' : 'bad'}">
+      <div class="hd"><span class="dot"></span>${x.correct ? 'Right' : x.chosen.length ? 'Wrong' : 'Not answered'}
+        <a href="#" data-open="${esc(x.page)}">${esc(x.pageTitle)}</a></div>
+      <p class="p">${esc(x.prompt)}</p>
+      <ul>${x.options.map((o, i) => {
+        const right = x.answer.includes(i), chose = x.chosen.includes(i);
+        const cls = right ? 'right' : chose ? 'chose wrong' : '';
+        return `<li class="${cls}"><span class="m">${right ? '✓' : chose ? '✗' : ''}</span><span>${esc(o)}</span></li>`;
+      }).join('')}</ul>
+      ${x.why ? `<p class="why">${esc(x.why)}</p>` : ''}
+    </article>`;
+    $('#examIn').className = 'exam-in';
+    $('#examIn').innerHTML = `<div class="ex-score">
+        <b>${r.score}%</b>
+        <span class="verdict ${r.passed ? 'pass' : 'fail'}">${r.passed ? 'Pass' : 'Not yet'}</span>
+        <p>${r.correct} of ${r.asked} on ${esc(r.title)}${r.seconds ? `, in ${mmss(r.seconds)}` : ''}${r.ran_out ? ', and the clock ran out' : ''}. ${r.pass}% is a pass${r.best > r.score ? `; your best here is ${r.best}%` : ''}.</p>
+      </div>
+      <div class="ex-acts" style="justify-content:center">
+        <button class="btn pri" type="button" data-sit="${esc(r.scope)}">Sit it again</button>
+        <button class="btn line" type="button" data-go="exam">Other sets</button>
+      </div>
+      <section class="ex-res">
+        <h2>${wrong ? `${plural(wrong, 'question')} to go back over` : 'Every question, for the record'}</h2>
+        ${r.results.map(item).join('')}
+      </section>`;
+  };
+
+  $('#examIn').addEventListener('click', e => {
+    const c = e.target.closest('[data-count]');
+    if (c) { store.set('octet-exam-count', c.dataset.count); openExam(); return; }
+    const sit = e.target.closest('[data-sit]');
+    if (sit) { startExam(sit.dataset.sit); return; }
+    if (!EX) return;
+    const o = e.target.closest('[data-opt]'); if (o) { pickOpt(+o.dataset.opt); return; }
+    const st = e.target.closest('[data-step]'); if (st) { stepExam(+st.dataset.step); return; }
+    if (e.target.closest('[data-leave]')) { stopExam(); openExam(); }
+  });
 
   /* ---------- collections ---------- */
   const openCollection = safe(async id => {
@@ -535,6 +707,7 @@
       const v = go.dataset.go;
       if (v === 'library') { await refresh(); renderLibrary(); }
       else if (v === 'review') openReview();
+      else if (v === 'exam') { stopExam(); openExam(); }
       else if (v === 'settings') openSettings();
       else if (v === 'labs') openLabs();
       else if (v === 'reading') { const r = LIB.ribbon || (allPages()[0] && { page: allPages()[0].id }); if (r) openPage(r.page, r.block); }
@@ -557,6 +730,12 @@
     if (cur === 'review') {
       if (e.key === ' ') { e.preventDefault(); reveal(); }
       else if (revealed && /^[1-4]$/.test(e.key)) grade(['again', 'hard', 'good', 'easy'][+e.key - 1]);
+    }
+    if (cur === 'exam' && EX) {
+      if (/^[1-9]$/.test(e.key) && +e.key <= EX.questions[EX.i].options.length) { e.preventDefault(); pickOpt(+e.key - 1); }
+      else if (e.key === 'Enter') { e.preventDefault(); stepExam(1); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); stepExam(-1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); stepExam(1); }
     }
   });
 

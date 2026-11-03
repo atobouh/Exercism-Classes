@@ -1,7 +1,8 @@
 //! Everything that is yours: highlights, notes, collections, where you
-//! stopped, answers, review cards and finished labs. Saved as one JSON file
-//! on this computer.
+//! stopped, answers, review cards, finished labs and exam sittings. Saved as
+//! one JSON file on this computer.
 
+use crate::exam::{Attempt, Sitting};
 use crate::review::{Card, Grade};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -83,6 +84,10 @@ pub struct Data {
     pub ribbon: Option<Place>,
     pub cards: Vec<Card>,
     pub labs: Vec<LabRecord>,
+    /// Timed exam practice, oldest first. Added after version 1, so a data
+    /// file written before exam practice existed still opens.
+    #[serde(default)]
+    pub attempts: Vec<Attempt>,
     pub next_id: u64,
 }
 
@@ -98,6 +103,7 @@ impl Default for Data {
             ribbon: None,
             cards: vec![],
             labs: vec![],
+            attempts: vec![],
             next_id: 1,
         }
     }
@@ -254,6 +260,38 @@ impl Store {
         }
         self.save()
     }
+
+    /// Keeps a finished exam sitting. Only the last 200 are held, which is
+    /// years of practice, so the data file cannot grow without end.
+    pub fn record_attempt(&mut self, st: Sitting, now: i64) -> Result<Attempt, StoreError> {
+        let a = Attempt { id: self.id(), scope: st.scope, title: st.title, asked: st.asked, correct: st.correct, seconds: st.seconds, ran_out: st.ran_out, finished: now, wrong: st.wrong };
+        self.data.attempts.push(a.clone());
+        let len = self.data.attempts.len();
+        if len > 200 {
+            self.data.attempts.drain(..len - 200);
+        }
+        self.save()?;
+        Ok(a)
+    }
+
+    /// Your sittings for one scope, newest first.
+    pub fn attempts_for(&self, scope: &str) -> Vec<&Attempt> {
+        let mut v: Vec<&Attempt> = self.data.attempts.iter().filter(|a| a.scope == scope).collect();
+        v.sort_by_key(|a| -a.finished);
+        v
+    }
+
+    /// Your best score for one scope, in percent.
+    pub fn best_score(&self, scope: &str) -> Option<u32> {
+        self.data.attempts.iter().filter(|a| a.scope == scope).map(|a| a.score()).max()
+    }
+
+    /// Every sitting, newest first.
+    pub fn history(&self) -> Vec<&Attempt> {
+        let mut v: Vec<&Attempt> = self.data.attempts.iter().collect();
+        v.sort_by_key(|a| -a.finished);
+        v
+    }
 }
 
 #[cfg(test)]
@@ -273,6 +311,45 @@ mod tests {
         assert_eq!(again.data, s.data);
         assert_eq!(again.data.collections[1].pieces.len(), 1);
         assert_eq!(again.due(10 + 600).len(), 1, "a wrong answer comes back in ten minutes");
+    }
+
+    #[test]
+    fn exam_sittings_are_kept_and_scored() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("octet.json");
+        let mut s = Store::open(&path).unwrap();
+        let sitting = |scope: &str, title: &str, correct, seconds, ran_out, wrong: Vec<String>| Sitting { scope: scope.into(), title: title.into(), asked: 20, correct, seconds, ran_out, wrong };
+        s.record_attempt(sitting("itn/5", "5 Number systems", 16, 640, false, vec!["itn/05/02#3".into()]), 100).unwrap();
+        s.record_attempt(sitting("itn/5", "5 Number systems", 11, 700, true, vec![]), 200).unwrap();
+        s.record_attempt(sitting("srwe", "CCNA 2", 20, 300, false, vec![]), 150).unwrap();
+        assert_eq!(s.best_score("itn/5"), Some(80), "the better of the two sittings");
+        assert_eq!(s.best_score("ensa"), None);
+        assert_eq!(s.attempts_for("itn/5").len(), 2);
+        assert_eq!(s.attempts_for("itn/5")[0].finished, 200, "newest first");
+        assert!(s.attempts_for("itn/5")[0].ran_out);
+        assert_eq!(s.history().iter().map(|a| a.finished).collect::<Vec<_>>(), vec![200, 150, 100]);
+        let again = Store::open(&path).unwrap();
+        assert_eq!(again.data, s.data, "sittings survive a reopen");
+    }
+
+    #[test]
+    fn a_data_file_from_before_exam_practice_still_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("octet.json");
+        std::fs::write(&path, r#"{"version":1,"highlights":[],"notes":[],"collections":[],"read":[],"ribbon":null,"cards":[],"labs":[],"next_id":1}"#).unwrap();
+        let s = Store::open(&path).unwrap();
+        assert!(s.data.attempts.is_empty());
+    }
+
+    #[test]
+    fn only_the_last_two_hundred_sittings_are_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(&dir.path().join("o.json")).unwrap();
+        for i in 0..205 {
+            s.record_attempt(Sitting { scope: "itn".into(), title: "CCNA 1".into(), asked: 10, correct: 10, seconds: 60, ran_out: false, wrong: vec![] }, i).unwrap();
+        }
+        assert_eq!(s.data.attempts.len(), 200);
+        assert_eq!(s.data.attempts[0].finished, 5, "the oldest five fell off the front");
     }
 
     #[test]

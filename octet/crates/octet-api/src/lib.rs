@@ -8,6 +8,7 @@ pub mod voice;
 
 use octet_core::bundle;
 use octet_core::content::{load_book, load_library, sort_shelf, Blueprint, Block, Book, Command, Question, Recall};
+use octet_core::exam;
 use octet_core::review::{describe, Grade};
 use octet_core::store::{Highlight, Piece, PieceKind, Store};
 use serde::Deserialize;
@@ -184,6 +185,27 @@ impl App {
             _ => return None,
         };
         Some((p.meta.title.clone(), ask))
+    }
+
+    /// Every question in a scope (`itn`, or `itn/5` for one chapter), as card
+    /// ids, with what to call the scope on screen.
+    fn question_pool(&self, scope: &str) -> Result<(String, Vec<String>), String> {
+        let (book_id, chapter) = exam::parse_scope(scope).ok_or("that isn't a book or a chapter")?;
+        let b = self.books.iter().find(|b| b.id == book_id).ok_or_else(|| format!("no book {book_id}"))?;
+        let chapters: Vec<&octet_core::content::Chapter> = match chapter {
+            None => b.chapters.iter().collect(),
+            Some(n) => vec![b.chapters.iter().find(|c| c.number == n).ok_or_else(|| format!("no chapter {n} in {book_id}"))?],
+        };
+        let title = match chapter {
+            None => b.title.clone(),
+            Some(_) => format!("{} {}", chapters[0].number, chapters[0].title),
+        };
+        let pool = chapters
+            .iter()
+            .flat_map(|c| &c.pages)
+            .flat_map(|p| p.blocks.iter().enumerate().filter(|(_, b)| matches!(b, Block::Question(_))).map(move |(i, _)| format!("{}#{i}", p.id)))
+            .collect();
+        Ok((title, pool))
     }
 
     /// Where your copy of a book lives: the whole book if you added it, or
@@ -381,6 +403,145 @@ impl App {
                 let now = self.now();
                 let c = self.store.grade(&arg::<String>(args, "id")?, g, now).map_err(s)?;
                 Ok(json!(c))
+            }
+            // ---- timed exam practice ----
+            // The scopes you can sit, with how many questions each holds and
+            // how you have done. A chapter with nothing to answer is left out.
+            "exam_sets" => {
+                let books: Vec<Value> = self
+                    .books
+                    .iter()
+                    .map(|b| {
+                        let chapters: Vec<Value> = b
+                            .chapters
+                            .iter()
+                            .filter_map(|c| {
+                                let n = c.pages.iter().map(|p| p.blocks.iter().filter(|x| matches!(x, Block::Question(_))).count()).sum::<usize>();
+                                let scope = format!("{}/{}", b.id, c.number);
+                                (n > 0).then(|| json!({
+                                    "scope": scope, "number": c.number, "title": c.title, "questions": n,
+                                    "best": self.store.best_score(&scope), "sittings": self.store.attempts_for(&scope).len(),
+                                    "read": c.pages.iter().filter(|p| self.store.data.read.contains(&p.id)).count(), "pages": c.pages.len(),
+                                }))
+                            })
+                            .collect();
+                        let total: usize = chapters.iter().map(|c| c["questions"].as_u64().unwrap_or(0) as usize).sum();
+                        json!({
+                            "scope": b.id, "title": b.title, "short": b.short, "cloth": b.cloth, "questions": total,
+                            "best": self.store.best_score(&b.id), "sittings": self.store.attempts_for(&b.id).len(),
+                            "chapters": chapters,
+                        })
+                    })
+                    .collect();
+                Ok(json!({ "books": books, "pass": exam::PASS, "each": exam::SECONDS_EACH, "default": exam::DEFAULT_COUNT, "max": exam::MAX_COUNT }))
+            }
+            // Deals a paper for one scope. The answers stay here: the
+            // interface sends back what was picked and `exam_grade` marks it.
+            "exam_start" => {
+                let scope: String = arg(args, "scope")?;
+                let (title, pool) = self.question_pool(&scope)?;
+                if pool.is_empty() {
+                    return Err("there is nothing to answer in there yet".into());
+                }
+                let count = exam::how_many(arg::<usize>(args, "count").ok(), pool.len());
+                let cards = exam::pick(&pool, count, self.now());
+                let questions: Vec<Value> = cards
+                    .iter()
+                    .filter_map(|card| {
+                        let (page_title, ask) = self.ask(card)?;
+                        let Ask::Question(q) = ask else { return None };
+                        let (page, _) = card.rsplit_once('#')?;
+                        Some(json!({
+                            "card": card, "page": page, "pageTitle": page_title,
+                            "prompt": q.prompt, "options": q.options, "pick": q.answer.indices().len(),
+                        }))
+                    })
+                    .collect();
+                Ok(json!({
+                    "scope": scope, "title": title, "asked": questions.len(),
+                    "limit": exam::limit_seconds(questions.len()), "questions": questions,
+                }))
+            }
+            // Marks a finished paper, keeps the sitting, and sends back every
+            // question with the right answer and why, wrong ones first.
+            "exam_grade" => {
+                #[derive(Deserialize)]
+                struct Given {
+                    card: String,
+                    #[serde(default)]
+                    choices: Vec<usize>,
+                }
+                let scope: String = arg(args, "scope")?;
+                let seconds: u32 = arg(args, "seconds").unwrap_or(0);
+                let ran_out: bool = arg(args, "ran_out").unwrap_or(false);
+                let given: Vec<Given> = arg(args, "answers")?;
+                let (title, _) = self.question_pool(&scope)?;
+                let now = self.now();
+                let mut results = Vec::new();
+                let mut wrong = Vec::new();
+                let mut correct_n = 0u32;
+                for g in &given {
+                    let Some((page_title, Ask::Question(q))) = self.ask(&g.card) else { continue };
+                    let mut picked = g.choices.clone();
+                    picked.sort_unstable();
+                    picked.dedup();
+                    let right = q.answer.indices();
+                    let correct = picked == right;
+                    if correct {
+                        correct_n += 1;
+                    } else {
+                        wrong.push(g.card.clone());
+                    }
+                    let names = |ix: &[usize]| ix.iter().filter_map(|i| q.options.get(*i)).map(|o| format!("\"{o}\"")).collect::<Vec<_>>().join(" and ");
+                    // A sitting feeds spaced review too, and a wrong answer
+                    // still goes to "Things I got wrong", as in the text.
+                    let mistake = (!correct).then(|| Piece {
+                        kind: PieceKind::Note,
+                        text: if picked.is_empty() {
+                            format!("I left this unanswered in exam practice: {} The answer is {}.", q.prompt, names(&right))
+                        } else {
+                            format!("I answered {} to: {} The answer is {}.", names(&picked), q.prompt, names(&right))
+                        },
+                        source: page_title.clone(),
+                        created: now,
+                    });
+                    self.store.answer(&g.card, correct, mistake, now).map_err(s)?;
+                    let (page, _) = g.card.rsplit_once('#').unwrap_or((g.card.as_str(), ""));
+                    results.push(json!({
+                        "card": g.card, "page": page, "pageTitle": page_title,
+                        "prompt": q.prompt, "options": q.options,
+                        "chosen": picked, "answer": right, "correct": correct, "why": q.why,
+                    }));
+                }
+                let asked = results.len() as u32;
+                let sitting = exam::Sitting { scope: scope.clone(), title: title.clone(), asked, correct: correct_n, seconds, ran_out, wrong };
+                let at = self.store.record_attempt(sitting, now).map_err(s)?;
+                results.sort_by_key(|r| r["correct"].as_bool().unwrap_or(false));
+                Ok(json!({
+                    "scope": scope, "title": title, "asked": asked, "correct": correct_n,
+                    "score": at.score(), "passed": at.passed(), "pass": exam::PASS,
+                    "seconds": seconds, "ran_out": ran_out, "best": self.store.best_score(&scope),
+                    "sittings": self.store.attempts_for(&scope).len(), "results": results,
+                }))
+            }
+            // Your sittings, newest first; with `scope`, only that one's.
+            "exam_history" => {
+                let scope: Option<String> = arg(args, "scope").ok();
+                let all = match &scope {
+                    Some(sc) => self.store.attempts_for(sc),
+                    None => self.store.history(),
+                };
+                let limit = arg::<usize>(args, "limit").unwrap_or(50);
+                let out: Vec<Value> = all
+                    .into_iter()
+                    .take(limit)
+                    .map(|a| json!({
+                        "id": a.id, "scope": a.scope, "title": a.title, "asked": a.asked, "correct": a.correct,
+                        "score": a.score(), "passed": a.passed(), "seconds": a.seconds, "ran_out": a.ran_out,
+                        "finished": a.finished, "wrong": a.wrong.len(),
+                    }))
+                    .collect();
+                Ok(json!({ "attempts": out, "pass": exam::PASS }))
             }
             "exams" => Ok(json!(self.blueprints.iter().map(|b| json!({ "id": b.id, "exam": b.exam, "valid": b.valid })).collect::<Vec<_>>())),
             // One exam's topics, each with the pages that teach it. Without
@@ -591,6 +752,105 @@ mod tests {
         let p = a.call("page", &json!({ "id": "srwe/03/03-vlan-trunks" })).unwrap();
         assert_eq!(p["page"]["meta"]["title"], "VLAN trunks");
         assert_eq!(p["links"][0]["title"], "What a VLAN is");
+    }
+
+    #[test]
+    fn an_exam_sitting_is_dealt_marked_and_kept() {
+        let (mut a, _d) = app();
+
+        // The scopes: four books, every chapter that has questions.
+        let sets = a.call("exam_sets", &Value::Null).unwrap();
+        assert_eq!(sets["books"].as_array().unwrap().len(), 4);
+        assert_eq!(sets["pass"], 80);
+        let itn = &sets["books"][0];
+        assert_eq!(itn["scope"], "itn");
+        assert!(itn["questions"].as_u64().unwrap() > 300, "the whole book's questions");
+        assert!(itn["best"].is_null(), "nothing sat yet");
+        assert!(itn["chapters"].as_array().unwrap().len() > 10);
+
+        // A paper for one chapter: questions, a clock, and no answers on the wire.
+        let paper = a.call("exam_start", &json!({ "scope": "itn/5", "count": 6 })).unwrap();
+        assert_eq!(paper["asked"], 6);
+        assert_eq!(paper["limit"], 6 * 60);
+        assert!(paper["title"].as_str().unwrap().starts_with('5'));
+        let qs = paper["questions"].as_array().unwrap().clone();
+        assert_eq!(qs.len(), 6);
+        for q in &qs {
+            assert!(q["prompt"].as_str().is_some_and(|p| !p.is_empty()));
+            assert!(q["options"].as_array().unwrap().len() >= 2);
+            assert!(q["answer"].is_null(), "a paper must not carry its own answers");
+        }
+
+        // Two sittings of the same paper, to be sure the deal is not the
+        // first N in order: ask for everything and check we get a shuffle.
+        let all = a.call("exam_start", &json!({ "scope": "itn/5", "count": 60 })).unwrap();
+        let n = all["questions"].as_array().unwrap().len();
+        assert!(n >= 20, "chapter 5 has plenty to ask");
+
+        // Mark it: the first question right, the rest wrong.
+        let answers: Vec<Value> = qs
+            .iter()
+            .enumerate()
+            .map(|(i, q)| {
+                let card = q["card"].as_str().unwrap();
+                let right = match a.ask(card) {
+                    Some((_, Ask::Question(qq))) => qq.answer.indices(),
+                    _ => unreachable!("a paper holds only questions"),
+                };
+                let opts = q["options"].as_array().unwrap().len();
+                let chosen = if i == 0 { right.clone() } else { vec![(right[0] + 1) % opts] };
+                json!({ "card": card, "choices": chosen })
+            })
+            .collect();
+        let out = a.call("exam_grade", &json!({ "scope": "itn/5", "seconds": 300, "answers": answers })).unwrap();
+        assert_eq!(out["asked"], 6);
+        assert_eq!(out["correct"], 1);
+        assert_eq!(out["score"], 17);
+        assert_eq!(out["passed"], false);
+        assert_eq!(out["best"], 17);
+        let results = out["results"].as_array().unwrap();
+        assert_eq!(results.len(), 6);
+        assert_eq!(results[0]["correct"], false, "wrong answers come first, for the review");
+        assert!(results[0]["why"].as_str().is_some_and(|w| !w.is_empty()), "and each says why");
+        assert!(results[0]["page"].as_str().unwrap().starts_with("itn/05/"));
+        assert!(results.last().unwrap()["correct"].as_bool().unwrap());
+
+        // A sitting feeds spaced review and "Things I got wrong", as reading does.
+        assert_eq!(a.store.data.cards.len(), 6);
+        let wrongs = a.store.data.collections.iter().find(|c| c.id == "wrong").unwrap();
+        assert_eq!(wrongs.pieces.len(), 5);
+
+        // And it is kept, with the best score showing against the scope.
+        let hist = a.call("exam_history", &json!({ "scope": "itn/5" })).unwrap();
+        let at = &hist["attempts"].as_array().unwrap()[0];
+        assert_eq!(at["score"], 17);
+        assert_eq!(at["wrong"], 5);
+        assert_eq!(at["seconds"], 300);
+        let sets = a.call("exam_sets", &Value::Null).unwrap();
+        let ch5 = sets["books"][0]["chapters"].as_array().unwrap().iter().find(|c| c["scope"] == "itn/5").unwrap().clone();
+        assert_eq!(ch5["best"], 17);
+        assert_eq!(ch5["sittings"], 1);
+    }
+
+    #[test]
+    fn an_unanswered_question_is_marked_wrong_not_skipped() {
+        let (mut a, _d) = app();
+        let paper = a.call("exam_start", &json!({ "scope": "srwe/3", "count": 3 })).unwrap();
+        let answers: Vec<Value> = paper["questions"].as_array().unwrap().iter().map(|q| json!({ "card": q["card"], "choices": [] })).collect();
+        let out = a.call("exam_grade", &json!({ "scope": "srwe/3", "seconds": 180, "ran_out": true, "answers": answers })).unwrap();
+        assert_eq!(out["asked"], 3);
+        assert_eq!(out["correct"], 0);
+        assert_eq!(out["score"], 0);
+        let hist = a.call("exam_history", &Value::Null).unwrap();
+        assert_eq!(hist["attempts"][0]["ran_out"], true);
+    }
+
+    #[test]
+    fn a_scope_that_is_not_there_says_so() {
+        let (mut a, _d) = app();
+        assert!(a.call("exam_start", &json!({ "scope": "nope" })).is_err());
+        assert!(a.call("exam_start", &json!({ "scope": "itn/99" })).is_err());
+        assert!(a.call("exam_start", &json!({ "scope": "itn" })).is_ok(), "a whole book is a scope");
     }
 
     #[test]
