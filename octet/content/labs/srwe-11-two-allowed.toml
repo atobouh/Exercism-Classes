@@ -1,0 +1,102 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "srwe-11-two-allowed"
+title = "Two allowed, not three"
+summary = "A small hub under a desk puts several devices on one switch port. Allow two, and drop the third without taking the desk offline."
+booted = true
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -200
+y = -200
+config = """
+vlan 10
+ name SALES
+interface fa0/3
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+interface fa0/2
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "HUB"
+model = "Hub"
+x = -300
+y = 20
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -460
+y = 240
+ip = "192.168.10.10"
+mask = "255.255.255.0"
+
+[[device]]
+id = "PHONE-PC"
+model = "PC"
+x = -260
+y = 240
+ip = "192.168.10.11"
+mask = "255.255.255.0"
+
+[[device]]
+id = "GUEST"
+model = "PC"
+x = -60
+y = 240
+ip = "192.168.10.77"
+mask = "255.255.255.0"
+
+[[device]]
+id = "SERVER"
+model = "PC"
+x = 220
+y = 240
+ip = "192.168.10.50"
+mask = "255.255.255.0"
+
+[[cable]]
+type = "straight"
+a = "S1 F0/3"
+b = "HUB P1"
+
+[[cable]]
+type = "straight"
+a = "PC-A NIC"
+b = "HUB P2"
+
+[[cable]]
+type = "straight"
+a = "PHONE-PC NIC"
+b = "HUB P3"
+
+[[cable]]
+type = "straight"
+a = "SERVER NIC"
+b = "S1 F0/2"
+
+[[task]]
+text = "On S1 `F0/3`, enable port security with a **maximum of 2** and violation mode **restrict**."
+hint = "`switchport port-security maximum 2`, `switchport port-security violation restrict`, `switchport port-security`. Console in from the server."
+check = { portsec = { device = "S1", iface = "f0/3", max = 2, violation = "restrict" } }
+
+[[task]]
+text = "Ping the server from PC-A and from PHONE-PC, so both are learned."
+hint = "`show port-security address` lists them."
+check = { portsec = { device = "S1", iface = "f0/3", learned = 2 } }
+
+[[task]]
+text = "Plug GUEST into the hub and ping the server from it. The ping fails and the violation is counted."
+hint = "`show port-security` shows the count."
+check = { violation = { device = "S1", iface = "f0/3" } }
+
+[[task]]
+text = "Confirm the desk still works: PC-A must still reach the server."
+hint = "Restrict drops only the stranger. Shutdown would have taken the whole desk down."
+check = { reach = { from = "PC-A", to = "192.168.10.50" } }

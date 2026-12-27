@@ -171,6 +171,10 @@ check = { address = { device = "R1", iface = "g0/0/0", ip = "192.168.10.1", mask
 | `{ ospf = { device, neighbors = 2 } }` | At least that many OSPF neighbors are FULL. |
 | `{ route = { device, to, proto = "ospf" } }` | The device has a route to that address (from that protocol). |
 | `{ nat = { device } }` | The router has translated something with NAT. |
+| `{ etherchannel = { device, group, ports = 2, proto = "lacp" } }` | That many members of the channel group are bundled. With `configured = 2` instead, they only need to be in the group. |
+| `{ portsec = { device, iface, max, violation, sticky, learned } }` | Port security is on, with whichever of those settings you list. |
+| `{ violation = { device, iface } }` | That port's security has been violated. |
+| `{ recovered = { device, iface } }` | It was violated and is up again. |
 | `{ wifi = { device } }` | The wireless client has joined an access point. |
 
 ## What the network does
@@ -184,6 +188,8 @@ check = { address = { device = "R1", iface = "g0/0/0", ip = "192.168.10.1", mask
 - **Cards:** the ISR G2 routers (1941, 2901, 2911) ship with empty EHWIC slots, the ISR 4331 with empty NIM slots. Serial ports come with a HWIC-2T or NIM-2T, inserted with the router switched off, as on the real one. Right-click a slot.
 - **Transceivers and fiber:** SFP cages start empty. A GLC-SX-MMD works over multimode fiber, a GLC-LH-SMD over single-mode; a link comes up only with the right transceiver at both ends. Transceivers are hot-swappable. Right-click a cage.
 - **Hubs:** repeat every frame out of every other port. No VLANs, no spanning tree, no console.
+- **EtherChannel:** `channel-group <n> mode on|active|passive|desirable|auto`, `interface port-channel`, `interface range`, `show etherchannel summary`. Members that don't negotiate stand alone (I); mismatched settings or `on` against a protocol suspends them (s). Two switches joined by several unbundled links forward on one and block the rest. Layer 2 bundles only.
+- **Port security:** `switchport port-security` with `maximum`, `violation shutdown|restrict|protect` and sticky or fixed addresses. A shutdown violation leaves the port err-disabled until `shutdown` then `no shutdown`. `show port-security`, `… interface`, `… address`.
 - **Loopbacks:** `interface loopback 0`, with /32 addresses.
 - **OSPF:** `router ospf`, `network … area`, `router-id`, `passive-interface`, `default-information originate`, `ip ospf cost`/`priority`, `ip ospf <pid> area <n>` on an interface, `bandwidth`, `auto-cost reference-bandwidth`. Neighbors on the same subnet and area go FULL four seconds after they meet, with a DR and BDR on multi-access links; routes are shortest paths over interface costs, with OSPF's distance of 110 against static routes' 1. The router ID is chosen once, as on IOS. `show ip ospf neighbor`, `show ip ospf interface brief`, `show ip ospf`, `show ip protocols`, and `O`/`O*E2` lines in `show ip route`.
 - **DHCP:** `ip dhcp pool` (`network`, `default-router`, `dns-server`, `domain-name`), `ip dhcp excluded-address`, and relaying with `ip helper-address`. End devices switch between Static and DHCP in their settings, or with `ipconfig /renew` and `/release`; with no server they give themselves a 169.254 address, as Windows does. `show ip dhcp binding`, `show ip dhcp pool`.

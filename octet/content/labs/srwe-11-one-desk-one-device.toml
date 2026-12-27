@@ -1,0 +1,78 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "srwe-11-one-desk-one-device"
+title = "One desk, one device"
+summary = "Lock an access port to the PC that belongs there, watch a stranger trip it, and bring it back."
+booted = true
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -200
+y = -120
+config = """
+vlan 10
+ name SALES
+interface fa0/1
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+interface fa0/2
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -420
+y = 200
+ip = "192.168.10.10"
+mask = "255.255.255.0"
+
+[[device]]
+id = "SERVER"
+model = "PC"
+x = 0
+y = 200
+ip = "192.168.10.50"
+mask = "255.255.255.0"
+
+[[device]]
+id = "INTRUDER"
+model = "Laptop"
+x = 420
+y = 200
+ip = "192.168.10.66"
+mask = "255.255.255.0"
+
+[[cable]]
+type = "straight"
+a = "PC-A NIC"
+b = "S1 F0/1"
+
+[[cable]]
+type = "straight"
+a = "SERVER NIC"
+b = "S1 F0/2"
+
+[[task]]
+text = "On S1, enable **port security** on `F0/1` with **sticky** learning. The default is one address and shutdown on violation."
+hint = "`switchport port-security`, then `switchport port-security mac-address sticky`. Console in from INTRUDER or PC-A."
+check = { portsec = { device = "S1", iface = "f0/1", sticky = true, violation = "shutdown", max = 1 } }
+
+[[task]]
+text = "From PC-A, `ping 192.168.10.50` so the switch learns its address. Check `show port-security interface f0/1`."
+hint = "Sticky addresses also appear in the running config."
+check = { portsec = { device = "S1", iface = "f0/1", learned = 1 } }
+
+[[task]]
+text = "Unplug PC-A, cable INTRUDER into `F0/1`, and ping the server from it. The port shuts itself down."
+hint = "Drag the cable end off PC-A onto INTRUDER, or delete it and run a new one."
+check = { violation = { device = "S1", iface = "f0/1" } }
+
+[[task]]
+text = "Put PC-A back on `F0/1` and recover the port. It stays err-disabled until you restart it."
+hint = "On the interface: `shutdown`, then `no shutdown`."
+check = { recovered = { device = "S1", iface = "f0/1" } }

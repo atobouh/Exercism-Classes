@@ -74,7 +74,7 @@ pages = ["ensa/10/02-cdp", "ensa/10/03-lldp"]
 [[domain.topic]]
 id = "2.4"
 title = "EtherChannel"
-pages = ["srwe/06/01-why-bundle-links", "srwe/06/02-rules-for-a-bundle", "srwe/06/03-pagp-and-lacp", "srwe/06/04-configuring-etherchannel", "srwe/06/05-verifying-etherchannel", "srwe/06/06-troubleshooting-etherchannel", "srwe/06/07-check-yourself"]
+pages = ["srwe/06/08-read-the-output", "srwe/06/01-why-bundle-links", "srwe/06/02-rules-for-a-bundle", "srwe/06/03-pagp-and-lacp", "srwe/06/04-configuring-etherchannel", "srwe/06/05-verifying-etherchannel", "srwe/06/06-troubleshooting-etherchannel", "srwe/06/07-check-yourself"]
 
 [[domain.topic]]
 id = "2.5"
@@ -179,7 +179,7 @@ pages = ["ensa/04/01-what-an-acl-does", "ensa/04/02-packet-filtering", "ensa/04/
 [[domain.topic]]
 id = "5.7"
 title = "Layer 2 security"
-pages = ["srwe/11/01-locking-down-the-access-layer", "srwe/11/02-enabling-port-security", "srwe/11/03-aging-and-violation-modes", "srwe/11/04-recovering-err-disabled-ports", "srwe/11/05-stopping-vlan-attacks", "srwe/11/06-dhcp-snooping", "srwe/11/07-dynamic-arp-inspection", "srwe/11/08-portfast-and-bpdu-guard", "srwe/11/09-check-yourself", "srwe/11/10-storm-control-and-ra-guard", "srwe/10/05-layer-2-attack-families", "srwe/10/06-mac-address-table-flooding", "srwe/10/07-vlan-hopping-and-double-tagging", "srwe/10/08-dhcp-and-arp-attacks", "srwe/10/09-spoofing-stp-and-cdp-attacks"]
+pages = ["srwe/11/11-read-the-output", "srwe/11/01-locking-down-the-access-layer", "srwe/11/02-enabling-port-security", "srwe/11/03-aging-and-violation-modes", "srwe/11/04-recovering-err-disabled-ports", "srwe/11/05-stopping-vlan-attacks", "srwe/11/06-dhcp-snooping", "srwe/11/07-dynamic-arp-inspection", "srwe/11/08-portfast-and-bpdu-guard", "srwe/11/09-check-yourself", "srwe/11/10-storm-control-and-ra-guard", "srwe/10/05-layer-2-attack-families", "srwe/10/06-mac-address-table-flooding", "srwe/10/07-vlan-hopping-and-double-tagging", "srwe/10/08-dhcp-and-arp-attacks", "srwe/10/09-spoofing-stp-and-cdp-attacks"]
 
 [[domain.topic]]
 id = "5.8"

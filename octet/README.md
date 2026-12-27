@@ -91,7 +91,7 @@ srwe-03-router-on-a-stick
 
 Every question you answer becomes a review card. A wrong answer also goes into "Things I got wrong".
 
-A lab is a TOML file in `content/labs/`: devices with their starting configuration (real IOS commands), the cables between them, and tasks with checks (`console`, `address`, `pc`, `cabled`, `link`, `vlan`, `trunk`, `tried`, `pinged`, `reach`, `dhcp`, `ospf`, `route`, `blocked`, `nat`, `wifi`). The chapters ship 27 of them, one or two per topic that has something to build. See `content/labs/srwe-03-router-on-a-stick.toml` and the bench README for the format.
+A lab is a TOML file in `content/labs/`: devices with their starting configuration (real IOS commands), the cables between them, and tasks with checks (`console`, `address`, `pc`, `cabled`, `link`, `vlan`, `trunk`, `tried`, `pinged`, `reach`, `dhcp`, `ospf`, `route`, `blocked`, `nat`, `wifi`, `etherchannel`, `portsec`, `violation`, `recovered`). The chapters ship 31 of them, one or two per topic that has something to build. See `content/labs/srwe-03-router-on-a-stick.toml` and the bench README for the format.
 
 ## Tests
 

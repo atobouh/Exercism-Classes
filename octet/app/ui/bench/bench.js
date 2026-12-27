@@ -368,6 +368,10 @@ const KINDS = {
   ospf: { name: 'OSPF neighbor is up', f: ['device'], dev: ['router', 'switch'], get: c => ({ device: c.device }), put: v => ({ device: v.device, neighbors: 1 }), say: v => `Bring up an OSPF neighbor on ${v.device}.` },
   nat: { name: 'NAT is translating', f: ['device'], dev: ['router'], get: c => ({ device: c.device }), put: v => ({ device: v.device }), say: v => `Make ${v.device} translate inside addresses with NAT.` },
   blocked: { name: 'Ping blocked by an ACL', f: ['device', 'to'], get: c => ({ device: c.from, to: c.to }), put: v => ({ from: v.device, to: v.to }), say: v => `Stop ${v.device} from pinging ${v.to || '…'} with an access list.` },
+  etherchannel: { name: 'EtherChannel is up', f: ['device'], dev: ['switch'], get: c => ({ device: c.device }), put: v => ({ device: v.device, group: 1, ports: 2 }), say: v => `Bundle two links into port-channel 1 on ${v.device}.` },
+  portsec: { name: 'Port security is on', f: ['device', 'iface'], dev: ['switch'], get: c => c, put: v => ({ device: v.device, iface: v.iface }), say: v => `Enable port security on ${v.device} ${short(v.iface || '')}.` },
+  violation: { name: 'Port security tripped', f: ['device', 'iface'], dev: ['switch'], get: c => c, put: v => ({ device: v.device, iface: v.iface }), say: v => `Trip port security on ${v.device} ${short(v.iface || '')} with a second device.` },
+  recovered: { name: 'Secure port recovered', f: ['device', 'iface'], dev: ['switch'], get: c => c, put: v => ({ device: v.device, iface: v.iface }), say: v => `Bring ${v.device} ${short(v.iface || '')} back after the violation.` },
   reach: { name: 'Can reach an address', f: ['device', 'to'], get: c => ({ device: c.from, to: c.to }), put: v => ({ from: v.device, to: v.to }), say: v => `Make ${v.to || '…'} reachable from ${v.device}.` },
 };
 const FIELD = { device: 'Device', iface: 'Interface', port: 'Port', to: 'To', toport: 'Port (any)', ip: 'Address', mask: 'Mask', gateway: 'Gateway', vlans: 'VLANs', up: 'Up' };
@@ -1130,7 +1134,8 @@ export class OctetBench extends HTMLElement {
     const rows = [], st = net.stpState(d.id, p.iface);
     let led = 'off', txt = 'Off: no link';
     if (!d.power) txt = 'Off: the device is powered off';
-    else if (f.phys && f.medium === p.type) { if (d.kind === 'switch' && st !== 'forwarding') { led = 'amber'; txt = `Amber: spanning tree is ${st} (${Math.max(0, Math.ceil((30000 - (net.clock - f.upSince)) / 1000))} s to forwarding)`; } else { led = 'green'; txt = 'Green: link up, forwarding'; } }
+    else if (f.phys && f.medium === p.type) { if (f.blocked || f.susp) { led = 'amber'; txt = f.blocked ? 'Amber: blocked by spanning tree to stop a loop' : 'Amber: suspended from its EtherChannel'; } else if (d.kind === 'switch' && st !== 'forwarding') { led = 'amber'; txt = `Amber: spanning tree is ${st} (${Math.max(0, Math.ceil((30000 - (net.clock - f.upSince)) / 1000))} s to forwarding)`; } else { led = 'green'; txt = 'Green: link up, forwarding'; } }
+    else if (f.errd) txt = 'Off: err-disabled by port security';
     else if (f.shutdown) txt = 'Off: administratively down';
     else if (lk && lk.o && f.medium && f.medium !== p.type) txt = 'Off: the SFP side of this combo port is in use';
     rows.push(['Light', `<span class="dot ${led}"></span>${txt}`]);

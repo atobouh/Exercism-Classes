@@ -313,6 +313,45 @@ export const SOLUTIONS = {
     net.exec('PC-SALES', 'ping 192.168.50.50');
   },
 
+  'srwe-06-two-links-one-pipe'(net) {
+    console_(net, 'PC-A', 'S1');
+    for (const s of ['S1', 'S2']) ios(net, s, 'configure terminal', 'interface range g0/1 - 2', 'channel-group 1 mode active', 'exit', 'interface port-channel 1', 'switchport mode trunk', 'end');
+    settle(net);
+    net.exec('PC-A', 'ping 192.168.10.11');
+  },
+
+  'srwe-06-fix-the-bundle'(net) {
+    console_(net, 'PC-A', 'S1');
+    ios(net, 'S1', 'configure terminal', 'interface range g0/1 - 2', 'channel-group 1 mode active', 'end');
+    ios(net, 'S2', 'configure terminal', 'interface g0/2', 'switchport trunk native vlan 1', 'end');
+    settle(net);
+    net.exec('PC-A', 'ping 192.168.10.11');
+  },
+
+  'srwe-11-one-desk-one-device'(net) {
+    console_(net, 'INTRUDER', 'S1');
+    ios(net, 'S1', 'configure terminal', 'interface f0/1', 'switchport port-security', 'switchport port-security mac-address sticky', 'end');
+    net.exec('PC-A', 'ping 192.168.10.50');
+    const move = to => { net.remove(net.cables.find(c => [c.a, c.b].some(x => x.dev === 'S1' && x.port === 'F0/1'))); net.plug('straight', `${to} NIC`, 'S1 F0/1'); settle(net); };
+    net.tick(1000);
+    move('INTRUDER');
+    net.exec('INTRUDER', 'ping 192.168.10.50');
+    net.tick(5000);
+    move('PC-A');
+    ios(net, 'S1', 'configure terminal', 'interface f0/1', 'shutdown', 'no shutdown', 'end');
+    settle(net);
+  },
+
+  'srwe-11-two-allowed'(net) {
+    console_(net, 'SERVER', 'S1');
+    ios(net, 'S1', 'configure terminal', 'interface f0/3', 'switchport port-security maximum 2', 'switchport port-security violation restrict', 'switchport port-security', 'end');
+    net.exec('PC-A', 'ping 192.168.10.50');
+    net.exec('PHONE-PC', 'ping 192.168.10.50');
+    net.plug('straight', 'GUEST NIC', 'HUB P4');
+    settle(net);
+    net.exec('GUEST', 'ping 192.168.10.50');
+  },
+
   'srwe-03-router-on-a-stick'(net) {
     net.exec('PC-ENG', 'ping 192.168.10.10'); // it fails; that is the point
     console_(net, 'LAPTOP', 'R1');

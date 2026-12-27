@@ -429,4 +429,55 @@ const last = (net, dev) => net.session(dev).lines.slice(-1)[0].text;
   assert.equal(net.apFor('T'), null);
   assert.match(net.simulate('T', '192.168.10.1').fail.reason, /isn't connected to a wireless network|no address from DHCP/);
 }
+{ // EtherChannel: a spare link is blocked until it's bundled, and bad bundles don't forward
+  const trunk = 'interface range g0/1 - 2\n switchport mode trunk';
+  const net = createNetwork({
+    booted: true,
+    devices: [{ id: 'S1', model: 'WS-C2960+24TC-L', config: trunk }, { id: 'S2', model: 'WS-C2960+24TC-L', config: trunk }],
+    cables: [{ type: 'cross', a: 'S1 G0/1', b: 'S2 G0/1' }, { type: 'cross', a: 'S1 G0/2', b: 'S2 G0/2' }],
+    tasks: [],
+  });
+  const state = () => ['S1', 'S2'].flatMap(s => ['GigabitEthernet0/1', 'GigabitEthernet0/2'].map(n => net.stpState(s, n)));
+  assert.equal(state().filter(x => x === 'blocking').length, 1, 'one end of the spare link blocks');
+  const on = (dev, mode) => run(net, dev, ['enable', 'conf t', 'interface range g0/1 - 2', `channel-group 1 mode ${mode}`, 'end']);
+  const summary = dev => { run(net, dev, ['show etherchannel summary']); return last(net, dev); };
+  on('S1', 'passive'); on('S2', 'passive'); net.tick(1000);
+  assert.match(summary('S1'), /Po1\(SD\).*LACP\s+Gi0\/1\(I\) Gi0\/2\(I\)/);
+  on('S1', 'active'); net.tick(40000);
+  assert.match(summary('S1'), /Po1\(SU\).*Gi0\/1\(P\) Gi0\/2\(P\)/);
+  assert.ok(state().every(x => x === 'forwarding'), 'a bundle is one link: nothing to block');
+  run(net, 'S1', ['show interfaces trunk']);
+  assert.match(last(net, 'S1'), /^Po1 .*trunking/m);
+  assert.doesNotMatch(last(net, 'S1'), /^Gi0\/1 /m);
+  run(net, 'S1', ['enable', 'conf t', 'interface range g0/1 - 2', 'no channel-group', 'end']);
+  on('S1', 'on'); net.tick(1000);
+  assert.match(summary('S2'), /Gi0\/1\(s\)/, 'on against LACP is suspended');
+}
+
+{ // port security: a second address trips it, and only for real frames
+  const net = createNetwork({
+    booted: true,
+    devices: [{ id: 'S1', model: 'WS-C2960+24TC-L', config: 'interface fa0/1\n switchport mode access\n spanning-tree portfast\n switchport port-security mac-address 0000.1111.2222\n switchport port-security\ninterface fa0/2\n spanning-tree portfast' },
+      { id: 'A', model: 'PC', ip: '10.0.0.1', mask: '255.255.255.0' }, { id: 'B', model: 'PC', ip: '10.0.0.2', mask: '255.255.255.0' }],
+    cables: [{ a: 'A NIC', b: 'S1 F0/1' }, { a: 'B NIC', b: 'S1 F0/2' }],
+    tasks: [{ text: 't', check: { violation: { device: 'S1', iface: 'f0/1' } } }],
+  });
+  run(net, 'S1', ['enable', 'conf t', 'interface fa0/3', 'switchport port-security']);
+  assert.match(last(net, 'S1'), /is a dynamic port/);
+  const sim = net.simulate('A', '10.0.0.2');
+  assert.equal(sim.ok, false);
+  assert.match(sim.fail.reason, /[Pp]ort security|err-disabled/);
+  assert.equal(net.ifStatus('S1', 'FastEthernet0/1')[0], 'up', 'simulating changes nothing');
+  assert.equal(net.tasks()[0].done, false);
+  run(net, 'A', ['ping 10.0.0.2']);
+  net.tick(1000);
+  assert.deepEqual(net.ifStatus('S1', 'FastEthernet0/1'), ['down', 'down (err-disabled)']);
+  assert.equal(net.tasks()[0].done, true);
+  run(net, 'S1', ['end', 'show port-security interface f0/1']);
+  assert.match(last(net, 'S1'), /Secure-shutdown[\s\S]*Violation Count\s+: 1/);
+  const again = createNetwork(net.lab, { booted: true });
+  again.restore(net.snapshot()); again.tick(1000);
+  assert.equal(again.ifStatus('S1', 'FastEthernet0/1')[1], 'down (err-disabled)', 'a saved bench stays err-disabled');
+}
+
 console.log('engine: all checks passed');
