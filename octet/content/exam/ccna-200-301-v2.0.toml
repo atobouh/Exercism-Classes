@@ -1,0 +1,167 @@
+exam = "CCNA 200-301 v2.0"
+valid = "From 3 February 2027"
+
+[[domain]]
+id = "1"
+title = "Network infrastructure and connectivity"
+weight = 25
+
+[[domain.topic]]
+id = "1.1"
+title = "Interface and cable faults"
+pages = ["itn/04/01-bits-on-the-wire", "itn/04/02-encoding-signaling-bandwidth", "itn/04/03-copper-cabling", "itn/04/04-utp-cabling", "itn/04/05-fiber-optic-cabling", "itn/04/06-wireless-media", "itn/04/07-wi-fi-standards-and-channels", "itn/04/08-choosing-media-and-poe", "itn/04/09-check-yourself", "itn/17/08-interface-errors-and-duplex", "srwe/01/03-duplex-speed-and-auto-mdix", "srwe/01/04-reading-interface-errors"]
+
+[[domain.topic]]
+id = "1.2"
+title = "Hypervisors, VMs and containers"
+pages = ["ensa/13/03-virtualization", "ensa/13/04-containers-and-vrfs", "field/09/01-one-box-many-machines", "field/09/02-hypervisors-and-virtual-machines", "field/09/03-containers"]
+
+[[domain.topic]]
+id = "1.3"
+title = "IPv4 addressing and subnetting"
+pages = ["itn/11/01-why-addresses-have-structure", "itn/11/02-network-and-host-portions", "itn/11/03-network-host-broadcast-addresses", "itn/11/04-unicast-broadcast-multicast", "itn/11/05-public-private-and-special", "itn/11/06-why-subnet", "itn/11/07-subnetting-a-slash-24", "itn/11/08-finding-the-subnet", "itn/11/09-subnetting-a-slash-16", "itn/11/10-subnetting-a-slash-8", "itn/11/11-subnetting-to-requirements", "itn/11/12-vlsm", "itn/11/13-structured-design", "itn/11/14-check-yourself", "field/02/01-why-number-fluency", "field/02/02-binary-place-values", "field/02/03-hexadecimal", "field/02/04-masks-and-prefixes", "field/02/05-network-broadcast-and-range", "field/02/06-subnetting-to-requirements", "field/02/07-vlsm-step-by-step", "itn/05/01-why-numbers-matter", "itn/05/02-positional-notation", "itn/05/03-binary-to-decimal", "itn/05/04-decimal-to-binary", "itn/05/05-masks-in-binary", "itn/05/06-hexadecimal", "itn/05/07-converting-hex", "itn/05/08-hex-in-macs-and-ipv6", "itn/05/09-check-yourself"]
+
+[[domain.topic]]
+id = "1.4"
+title = "IPv6 addressing"
+pages = ["itn/12/01-why-ipv6", "itn/12/02-writing-ipv6-addresses", "itn/12/03-prefix-and-interface-id", "itn/12/04-ipv6-address-types", "itn/12/05-global-unicast-addresses", "itn/12/06-link-local-addresses", "itn/12/07-static-ipv6-configuration", "itn/12/08-slaac-and-dhcpv6", "itn/12/09-interface-ids-eui64-and-random", "itn/12/10-ipv6-multicast", "itn/12/11-subnetting-ipv6", "itn/12/12-verifying-ipv6", "itn/12/13-check-yourself", "field/08/01-the-ipv6-address-map", "field/08/02-global-unicast-structure", "field/08/03-unique-local-addresses", "field/08/04-link-local-addresses", "field/08/05-modified-eui-64", "field/08/06-ipv6-multicast", "field/08/07-anycast-addresses"]
+
+[[domain.topic]]
+id = "1.5"
+title = "Wireless principles"
+pages = ["srwe/12/01-why-wireless", "srwe/12/02-802-11-standards-and-frequencies", "srwe/12/03-wlan-components", "srwe/12/04-topologies-bss-and-ess", "srwe/12/05-the-802-11-frame-and-csma-ca", "srwe/12/06-joining-a-wlan", "srwe/12/07-capwap-and-the-wlc", "srwe/12/08-channels-and-planning", "srwe/12/09-wlan-threats", "srwe/12/10-wpa-wpa2-and-wpa3", "srwe/12/11-check-yourself", "itn/04/07-wi-fi-standards-and-channels"]
+
+[[domain.topic]]
+id = "1.6"
+title = "Client connectivity"
+pages = ["itn/17/05-host-ip-commands", "itn/17/09-addressing-and-dns-problems", "field/05/09-troubleshooting-wlans"]
+
+[[domain.topic]]
+id = "1.7"
+title = "DHCPv4"
+pages = ["srwe/07/01-why-hosts-ask-for-addresses", "srwe/07/02-dora-step-by-step", "srwe/07/03-configuring-an-ios-dhcp-server", "srwe/07/04-verifying-the-dhcp-server", "srwe/07/05-dhcp-relay", "srwe/07/06-router-as-a-dhcp-client", "srwe/07/07-troubleshooting-dhcp"]
+
+[[domain]]
+id = "2"
+title = "Switching and network access"
+weight = 25
+
+[[domain.topic]]
+id = "2.1"
+title = "Trunks, EtherChannel and SVIs"
+pages = ["srwe/03/03-vlan-trunks", "srwe/03/04-native-vlan", "srwe/04/01-why-vlans-need-a-router", "srwe/04/02-how-router-on-a-stick-works", "srwe/04/03-configuring-router-on-a-stick", "srwe/04/04-verifying-router-on-a-stick", "srwe/04/05-layer-3-switch-svis", "srwe/04/06-routed-ports", "srwe/04/07-troubleshooting-inter-vlan-routing", "srwe/04/08-check-yourself", "srwe/04/08-read-the-output", "srwe/06/01-why-bundle-links", "srwe/06/02-rules-for-a-bundle", "srwe/06/03-pagp-and-lacp", "srwe/06/04-configuring-etherchannel", "srwe/06/05-verifying-etherchannel", "srwe/06/06-troubleshooting-etherchannel", "srwe/06/07-check-yourself"]
+
+[[domain.topic]]
+id = "2.2"
+title = "Edge ports: VLANs and PoE"
+pages = ["srwe/03/01-what-a-vlan-is", "srwe/03/02-assigning-ports", "srwe/03/03-vlan-trunks", "srwe/03/04-native-vlan", "srwe/03/05-troubleshooting-vlans", "srwe/03/06-dynamic-trunking-protocol", "srwe/03/07-check-yourself", "srwe/03/07-read-the-output", "itn/04/08-choosing-media-and-poe", "field/04/07-physical-connections"]
+
+[[domain.topic]]
+id = "2.3"
+title = "CDP and LLDP"
+pages = ["ensa/10/01-knowing-your-network", "ensa/10/02-cdp", "ensa/10/03-lldp", "ensa/12/02-network-documentation"]
+
+[[domain.topic]]
+id = "2.4"
+title = "Layer 2 and 3 troubleshooting"
+pages = ["ensa/12/01-when-it-breaks", "ensa/12/02-network-documentation", "ensa/12/03-baselines", "ensa/12/04-troubleshooting-process", "ensa/12/05-troubleshooting-methods", "ensa/12/06-troubleshooting-tools", "ensa/12/07-physical-and-data-link-problems", "ensa/12/08-network-to-application-problems", "ensa/12/09-troubleshooting-ip-connectivity", "ensa/12/10-troubleshooting-walkthrough", "field/14/01-a-method-not-a-guess", "field/14/02-gathering-information", "field/14/03-layered-approaches", "field/14/04-physical-and-data-link-problems", "field/14/05-network-layer-problems", "field/14/06-transport-and-application-problems", "field/14/07-tools-of-the-trade", "field/14/08-a-troubleshooting-walk-through", "field/14/09-check-yourself", "field/14/09-read-the-output", "itn/13/01-the-network-talks-back", "itn/13/02-icmp-messages", "itn/13/03-ping", "itn/13/04-reading-ping-results", "itn/13/05-traceroute", "itn/13/06-a-test-sequence", "itn/13/07-check-yourself"]
+
+[[domain.topic]]
+id = "2.5"
+title = "Rapid PVST+"
+pages = ["srwe/05/01-why-redundant-switches-loop", "srwe/05/02-how-stp-breaks-the-loop", "srwe/05/03-electing-the-root-bridge", "srwe/05/04-root-path-cost", "srwe/05/05-root-designated-and-alternate-ports", "srwe/05/06-port-states-and-timers", "srwe/05/07-the-stp-family", "srwe/05/08-rstp-portfast-and-bpdu-guard", "srwe/05/09-check-yourself", "field/03/01-why-rapid-spanning-tree", "field/03/02-bridge-id-and-root-election", "field/03/03-port-roles", "field/03/04-port-states-and-convergence", "field/03/05-configuring-rapid-pvst", "field/03/06-portfast-and-bpdu-guard", "field/03/07-bpdu-filter", "field/03/08-root-guard-and-loop-guard", "field/03/09-guards-in-a-design"]
+
+[[domain]]
+id = "3"
+title = "IP routing"
+weight = 20
+
+[[domain.topic]]
+id = "3.1"
+title = "Reading the routing table"
+pages = ["srwe/14/01-what-a-router-decides", "srwe/14/02-longest-prefix-match", "srwe/14/03-forwarding-a-packet", "srwe/14/04-router-setup-review", "srwe/14/05-reading-the-routing-table", "srwe/14/06-administrative-distance", "srwe/14/07-static-versus-dynamic-routing", "srwe/14/08-check-yourself"]
+
+[[domain.topic]]
+id = "3.2"
+title = "Static routes"
+pages = ["srwe/15/01-when-to-write-routes-by-hand", "srwe/15/02-static-route-syntax", "srwe/15/03-next-hop-static-routes", "srwe/15/04-directly-connected-and-fully-specified", "srwe/15/05-default-static-routes", "srwe/15/06-floating-static-routes", "srwe/15/07-host-routes", "srwe/15/08-worked-scenario", "srwe/16/01-following-a-packet-through-static-routes", "srwe/16/02-what-breaks-static-routes", "srwe/16/03-the-troubleshooting-toolkit", "srwe/16/04-solving-a-connectivity-problem", "srwe/16/05-default-route-problems", "srwe/16/06-check-yourself", "srwe/16/06-read-the-output", "field/08/08-ipv6-static-routes", "field/08/10-check-yourself"]
+
+[[domain.topic]]
+id = "3.3"
+title = "OSPFv2 and OSPFv3"
+pages = ["ensa/01/01-why-link-state", "ensa/01/02-ospf-features", "ensa/01/03-ospf-components", "ensa/01/04-link-state-operation", "ensa/01/05-single-and-multiarea", "ensa/01/06-ospf-packets", "ensa/01/07-hello-packet", "ensa/01/08-neighbor-states", "ensa/01/09-dr-and-bdr", "ensa/01/10-check-yourself", "ensa/02/01-the-reference-topology", "ensa/02/02-router-id", "ensa/02/03-network-command", "ensa/02/04-passive-interfaces", "ensa/02/05-point-to-point-networks", "ensa/02/06-dr-bdr-in-practice", "ensa/02/07-cost-and-reference-bandwidth", "ensa/02/08-hello-and-dead-timers", "ensa/02/09-default-route-propagation", "ensa/02/10-verify-and-troubleshoot", "ensa/02/10-what-the-output-says", "field/08/09-first-look-at-ospfv3"]
+
+[[domain.topic]]
+id = "3.4"
+title = "First hop redundancy"
+pages = ["field/06/01-the-gateway-problem", "field/06/02-how-hsrp-works", "field/06/03-configuring-hsrp", "field/06/04-tracking-and-preemption", "field/06/05-hsrp-load-sharing", "field/06/06-vrrp", "field/06/07-glbp", "field/06/08-troubleshooting-fhrp", "srwe/09/01-one-gateway-one-point-of-failure", "srwe/09/02-how-a-virtual-router-works", "srwe/09/03-fhrp-options", "srwe/09/04-hsrp-priority-and-preemption", "srwe/09/05-hsrp-states-and-timers", "srwe/09/06-check-yourself"]
+
+[[domain]]
+id = "4"
+title = "Network services and security"
+weight = 20
+
+[[domain.topic]]
+id = "4.1"
+title = "Local users and AAA"
+pages = ["field/07/01-who-gets-in", "field/07/02-management-access-methods", "field/07/03-local-passwords-done-right", "field/07/04-aaa-concepts", "field/07/05-radius-and-tacacs", "field/07/06-configuring-aaa-on-ios", "field/07/07-8021x-port-based-access", "itn/16/07-passwords-and-access"]
+
+[[domain.topic]]
+id = "4.2"
+title = "Files with SFTP and SCP"
+pages = ["ensa/10/07-config-files", "ensa/10/09-ios-image-management", "itn/15/07-file-sharing-services"]
+
+[[domain.topic]]
+id = "4.3"
+title = "NAT and PAT"
+pages = ["ensa/06/01-why-nat", "ensa/06/02-nat-terminology", "ensa/06/03-types-of-nat", "ensa/06/04-nat-tradeoffs", "ensa/06/05-static-nat", "ensa/06/06-dynamic-nat", "ensa/06/07-pat", "ensa/06/08-nat64", "ensa/06/09-troubleshooting-nat"]
+
+[[domain.topic]]
+id = "4.4"
+title = "DNS records"
+pages = ["itn/15/05-dns", "itn/15/09-dns-record-types"]
+
+[[domain.topic]]
+id = "4.5"
+title = "IPsec VPNs"
+pages = ["ensa/08/01-why-vpns", "ensa/08/02-site-to-site-and-remote-access", "ensa/08/03-ssl-and-ipsec", "ensa/08/04-gre-dmvpn-and-vti", "ensa/08/05-the-ipsec-framework", "ensa/08/06-confidentiality-and-integrity", "ensa/08/07-authentication-and-key-exchange", "ensa/08/08-check-yourself"]
+
+[[domain.topic]]
+id = "4.6"
+title = "Access control lists"
+pages = ["ensa/04/01-what-an-acl-does", "ensa/04/02-packet-filtering", "ensa/04/03-wildcard-masks", "ensa/04/04-calculating-wildcards", "ensa/04/05-wildcards-for-ranges", "ensa/04/06-acl-guidelines", "ensa/04/07-standard-and-extended", "ensa/04/08-acl-placement", "ensa/04/09-check-yourself", "ensa/05/01-the-policy", "ensa/05/02-numbered-standard-acls", "ensa/05/03-named-standard-acls", "ensa/05/04-editing-acls", "ensa/05/05-securing-vty-lines", "ensa/05/06-extended-acl-syntax", "ensa/05/07-configuring-extended-acls", "ensa/05/08-return-traffic", "ensa/05/09-verifying-acls", "ensa/05/10-troubleshooting-acls", "ensa/05/10-what-the-output-says"]
+
+[[domain.topic]]
+id = "4.7"
+title = "Layer 2 security"
+pages = ["srwe/11/01-locking-down-the-access-layer", "srwe/11/02-enabling-port-security", "srwe/11/03-aging-and-violation-modes", "srwe/11/04-recovering-err-disabled-ports", "srwe/11/05-stopping-vlan-attacks", "srwe/11/06-dhcp-snooping", "srwe/11/07-dynamic-arp-inspection", "srwe/11/08-portfast-and-bpdu-guard", "srwe/11/09-check-yourself", "srwe/11/10-storm-control-and-ra-guard", "srwe/10/05-layer-2-attack-families", "srwe/10/06-mac-address-table-flooding", "srwe/10/07-vlan-hopping-and-double-tagging", "srwe/10/08-dhcp-and-arp-attacks", "srwe/10/09-spoofing-stp-and-cdp-attacks"]
+
+[[domain]]
+id = "5"
+title = "AI, network operations and management"
+weight = 10
+
+[[domain.topic]]
+id = "5.1-5.2"
+title = "Agentic AI and prompting"
+pages = ["field/13/01-what-ai-means-here", "field/13/02-how-machines-learn", "field/13/03-predictive-ai", "field/13/04-generative-ai", "field/13/05-prompting-well", "field/13/06-agentic-ai", "field/13/07-risks-and-responsible-use", "field/13/08-check-yourself"]
+
+[[domain.topic]]
+id = "5.3"
+title = "Management approaches"
+pages = ["field/10/01-from-box-by-box-to-controller", "field/10/02-data-control-management-planes", "field/10/03-northbound-and-southbound-apis", "field/10/04-underlay-overlay-fabric", "field/10/05-sd-access", "field/10/06-catalyst-center", "field/10/07-other-controllers", "field/10/08-check-yourself", "field/12/01-configuration-at-scale", "field/12/02-infrastructure-as-code", "ensa/13/06-control-and-data-planes", "ensa/13/07-sdn-architecture", "ensa/13/08-controllers"]
+
+[[domain.topic]]
+id = "5.4"
+title = "SNMP"
+pages = ["ensa/10/05-snmp"]
+
+[[domain.topic]]
+id = "5.5"
+title = "Ansible"
+pages = ["field/12/01-configuration-at-scale", "field/12/02-infrastructure-as-code", "field/12/03-ansible-architecture", "field/12/04-reading-a-playbook", "field/12/05-terraform-basics", "field/12/06-ansible-versus-terraform", "field/12/07-scripts-and-libraries", "field/12/08-check-yourself"]
+
+[[domain.topic]]
+id = "5.6"
+title = "Syslog"
+pages = ["ensa/10/06-syslog"]

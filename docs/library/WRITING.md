@@ -208,3 +208,5 @@ target/debug/octet-check content/books/srwe/03
 ```
 
 It lists each page with its word count and the things to answer, then every problem with its line number. A chapter is done when it reports no problems.
+
+A `question` may also carry `exhibit`, a multi-line TOML string (`''' … '''`) holding device output. It is shown in a monospaced box above the options.

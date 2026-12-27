@@ -1,6 +1,6 @@
 # Octet
 
-A personal, offline CCNA desk: the courses as books on your shelf, a calm reader where you highlight and write your own notes and that can read each page aloud, collections of what you keep, spaced review, timed exam practice against the clock, and labs on a live network map backed by a real simulator, with a simulation mode that shows every frame of a ping.
+A personal, offline CCNA desk: the courses as books on your shelf, a calm reader where you highlight and write your own notes and that can read each page aloud, collections of what you keep, spaced review, timed exam practice and weighted CCNA mock exams (with typed commands, device output to read and a weak-spots drill), and labs on a live network map backed by a real simulator, with a simulation mode that shows every frame of a ping.
 
 ## Run it on Windows
 

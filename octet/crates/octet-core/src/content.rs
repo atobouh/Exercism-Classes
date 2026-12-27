@@ -52,6 +52,9 @@ impl Answer {
 #[serde(deny_unknown_fields)]
 pub struct Question {
     pub prompt: String,
+    /// What a device printed, shown in a monospaced box above the options.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub exhibit: String,
     pub options: Vec<String>,
     pub answer: Answer,
     pub why: String,

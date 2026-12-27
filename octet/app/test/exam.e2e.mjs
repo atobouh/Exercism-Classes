@@ -33,8 +33,10 @@ try {
   // The sets: every book, and every chapter that has something to ask.
   await page.click('[data-go="exam"]');
   await page.locator('.ex-book').first().waitFor();
-  assert.equal(await page.locator('.ex-book').count(), 4, 'one section per book');
-  const rows = page.locator('.ex-book').first().locator('.ex-row');
+  assert.equal(await page.locator('.ex-book:not(.ex-mock)').count(), 4, 'one section per book');
+  assert.equal(await page.locator('.ex-mock').count(), 2, 'a mock for each version of the exam');
+  assert.equal(await page.locator('.ex-mock').first().locator('.ex-dom').count(), 5, 'the newest first, with its five domains');
+  const rows = page.locator('.ex-book:not(.ex-mock)').first().locator('.ex-row');
   assert.ok(await rows.count() > 10, 'the whole book, then its chapters');
   assert.match(await rows.first().innerText(), /The whole book/);
   assert.match(await rows.nth(1).innerText(), /question/, 'a chapter says how much it can ask');
@@ -43,7 +45,7 @@ try {
   // A shorter sitting, so the test is quick: the clock follows the count.
   await page.click('.ex-seg button[data-count="10"]');
   await page.locator('.ex-seg button[data-count="10"][aria-pressed="true"]').waitFor();
-  assert.match(await page.locator('.ex-len').innerText(), /10:00 on the clock/);
+  assert.match(await page.locator('.ex-len').first().innerText(), /10:00 on the clock/);
 
   // Sit chapter 5 of the first book.
   const chapter = page.locator('.ex-row[data-sit="itn/5"]');
@@ -57,8 +59,11 @@ try {
   // Answer all ten: pick an option with the keyboard, then Enter.
   for (let n = 1; n <= 10; n++) {
     assert.match(await page.locator('.ex-top').innerText(), new RegExp(`question ${n} of 10`));
-    await page.keyboard.press('1');
-    await page.locator('.ex-opts button[aria-pressed="true"]').first().waitFor();
+    if (await page.locator('#exCmd').count()) await page.keyboard.type('show 1'); // digits type, they don't pick
+    else {
+      await page.keyboard.press('1');
+      await page.locator('.ex-opts button[aria-pressed="true"]').first().waitFor();
+    }
     await page.keyboard.press('Enter');
   }
 
@@ -79,18 +84,34 @@ try {
     assert.deepEqual(classes.slice(0, bad).map(c => c.includes('bad')), Array(bad).fill(true), 'wrong ones come first');
   }
 
+  // The weak-spot drill asks exactly what was missed, and a mock is weighted.
+  await page.click('[data-go="exam"]');
+  await page.locator('[data-sit="weak"]').click();
+  await page.locator('.ex-sit').waitFor();
+  assert.match(await page.locator('.ex-top').innerText(), /Weak spots · question 1 of \d+/);
+  await page.click('[data-leave]');
+  await page.click('[data-mock="50"]');
+  await page.locator('[data-mock="50"][aria-pressed="true"]').waitFor();
+  await page.locator('.ex-mock [data-sit]').first().click();
+  await page.locator('.ex-sit').waitFor();
+  assert.match(await page.locator('.ex-top').innerText(), /Mock exam, CCNA 200-301 v2\.0 · question 1 of 50/);
+  assert.match(await page.locator('#exClock').innerText(), /^(60:00|59:5\d)$/);
+  for (let n = 1; n <= 50; n++) await page.click('.ex-acts [data-step="1"]');
+  await page.locator('.ex-score').waitFor();
+  assert.equal(await page.locator('.ex-dom').count(), 5, 'the score is broken down by domain');
+
   // It was kept: the chapter now carries a mark, and the sitting is listed.
   await page.click('[data-go="exam"]');
   await page.locator('.ex-past').waitFor();
   assert.match(await page.locator('.ex-row[data-sit="itn/5"] .mark').innerText(), /^\d+%$/);
-  assert.match(await page.locator('.ex-past li').first().innerText(), /\d+%.*5 .*\/10.*today/s);
+  assert.match(await page.locator('.ex-past li').nth(1).innerText(), /\d+%.*5 .*\/10.*today/s);
 
   // Stopping a sitting abandons it rather than pausing it.
   await page.click('.ex-row[data-sit="itn/5"]');
   await page.locator('.ex-sit').waitFor();
   await page.click('[data-leave]');
   await page.locator('.ex-book').first().waitFor();
-  assert.equal(await page.locator('.ex-past li').count(), 1, 'a stopped sitting is not recorded');
+  assert.equal(await page.locator('.ex-past li').count(), 2, 'a stopped sitting is not recorded');
 
   // A sitting feeds the rest of Octet: every question becomes a review card
   // (none due yet, since a wrong one comes back in ten minutes), and each

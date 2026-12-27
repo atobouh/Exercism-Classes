@@ -187,9 +187,52 @@ impl App {
         Some((p.meta.title.clone(), ask))
     }
 
+    /// The multiple-choice and typed-command cards on one page.
+    fn exam_cards(p: &octet_core::Page) -> impl Iterator<Item = String> + '_ {
+        p.blocks.iter().enumerate().filter(|(_, b)| matches!(b, Block::Question(_) | Block::Command(_))).map(move |(i, _)| format!("{}#{i}", p.id))
+    }
+
+    /// The blueprint a `mock:<id>` scope names.
+    fn mock_of(&self, scope: &str) -> Option<&Blueprint> {
+        let id = scope.strip_prefix("mock:")?;
+        self.blueprints.iter().find(|b| b.id == id)
+    }
+
+    /// Each domain of a blueprint with the cards on its pages. A page listed
+    /// under two domains counts for the first, so no card is asked twice.
+    fn domain_pools(&self, bp: &Blueprint) -> Vec<(String, u32, Vec<String>)> {
+        let mut seen = std::collections::HashSet::new();
+        bp.domains
+            .iter()
+            .map(|d| {
+                let mut cards = Vec::new();
+                for id in d.topics.iter().flat_map(|t| &t.pages) {
+                    if seen.insert(id.clone()) {
+                        if let Some(p) = self.find_page(id) {
+                            cards.extend(Self::exam_cards(p));
+                        }
+                    }
+                }
+                (d.title.clone(), d.weight, cards)
+            })
+            .collect()
+    }
+
+    /// Cards whose last answer was wrong.
+    fn weak_cards(&self) -> Vec<String> {
+        self.store.data.cards.iter().filter(|c| c.reps == 0 && matches!(self.ask(&c.id), Some((_, Ask::Question(_) | Ask::Command(_))))).map(|c| c.id.clone()).collect()
+    }
+
     /// Every question in a scope (`itn`, or `itn/5` for one chapter), as card
     /// ids, with what to call the scope on screen.
     fn question_pool(&self, scope: &str) -> Result<(String, Vec<String>), String> {
+        if scope == "weak" {
+            return Ok(("Weak spots".into(), self.weak_cards()));
+        }
+        if scope.starts_with("mock:") {
+            let bp = self.mock_of(scope).ok_or("no such exam")?;
+            return Ok((format!("Mock exam, {}", bp.exam), self.domain_pools(bp).into_iter().flat_map(|d| d.2).collect()));
+        }
         let (book_id, chapter) = exam::parse_scope(scope).ok_or("that isn't a book or a chapter")?;
         let b = self.books.iter().find(|b| b.id == book_id).ok_or_else(|| format!("no book {book_id}"))?;
         let chapters: Vec<&octet_core::content::Chapter> = match chapter {
@@ -203,7 +246,7 @@ impl App {
         let pool = chapters
             .iter()
             .flat_map(|c| &c.pages)
-            .flat_map(|p| p.blocks.iter().enumerate().filter(|(_, b)| matches!(b, Block::Question(_))).map(move |(i, _)| format!("{}#{i}", p.id)))
+            .flat_map(Self::exam_cards)
             .collect();
         Ok((title, pool))
     }
@@ -416,7 +459,7 @@ impl App {
                             .chapters
                             .iter()
                             .filter_map(|c| {
-                                let n = c.pages.iter().map(|p| p.blocks.iter().filter(|x| matches!(x, Block::Question(_))).count()).sum::<usize>();
+                                let n = c.pages.iter().map(|p| Self::exam_cards(p).count()).sum::<usize>();
                                 let scope = format!("{}/{}", b.id, c.number);
                                 (n > 0).then(|| json!({
                                     "scope": scope, "number": c.number, "title": c.title, "questions": n,
@@ -433,7 +476,28 @@ impl App {
                         })
                     })
                     .collect();
-                Ok(json!({ "books": books, "pass": exam::PASS, "each": exam::SECONDS_EACH, "default": exam::DEFAULT_COUNT, "max": exam::MAX_COUNT }))
+                // Readiness per exam domain: how much you have answered, and
+                // how much of that you got right last time.
+                let last: std::collections::HashMap<&str, bool> = self.store.data.cards.iter().map(|c| (c.id.as_str(), c.reps > 0)).collect();
+                let mocks: Vec<Value> = self
+                    .blueprints
+                    .iter()
+                    .rev()
+                    .map(|bp| {
+                        let scope = format!("mock:{}", bp.id);
+                        let domains: Vec<Value> = self
+                            .domain_pools(bp)
+                            .into_iter()
+                            .map(|(title, weight, cards)| {
+                                let answered = cards.iter().filter(|c| last.contains_key(c.as_str())).count();
+                                let right = cards.iter().filter(|c| last.get(c.as_str()) == Some(&true)).count();
+                                json!({ "title": title, "weight": weight, "questions": cards.len(), "answered": answered, "right": right })
+                            })
+                            .collect();
+                        json!({ "scope": scope, "exam": bp.exam, "valid": bp.valid, "best": self.store.best_score(&scope), "domains": domains })
+                    })
+                    .collect();
+                Ok(json!({ "mocks": mocks, "mockCounts": exam::MOCK_COUNTS, "mockEach": exam::MOCK_SECONDS_EACH, "weak": self.weak_cards().len(), "books": books, "pass": exam::PASS, "each": exam::SECONDS_EACH, "default": exam::DEFAULT_COUNT, "max": exam::MAX_COUNT }))
             }
             // Deals a paper for one scope. The answers stay here: the
             // interface sends back what was picked and `exam_grade` marks it.
@@ -443,23 +507,37 @@ impl App {
                 if pool.is_empty() {
                     return Err("there is nothing to answer in there yet".into());
                 }
-                let count = exam::how_many(arg::<usize>(args, "count").ok(), pool.len());
-                let cards = exam::pick(&pool, count, self.now());
+                let asked = arg::<usize>(args, "count").ok();
+                let (cards, each) = match self.mock_of(&scope) {
+                    Some(bp) => {
+                        let pools = self.domain_pools(bp);
+                        let size = asked.filter(|n| exam::MOCK_COUNTS.contains(n)).unwrap_or(exam::MOCK_COUNTS[1]);
+                        let shape: Vec<(u32, usize)> = pools.iter().map(|d| (d.1, d.2.len())).collect();
+                        // Domain by domain, as dealt, then shuffled together.
+                        let dealt: Vec<String> = pools.iter().zip(exam::quotas(&shape, size)).flat_map(|(d, n)| exam::pick(&d.2, n, self.now())).collect();
+                        (exam::pick(&dealt, dealt.len(), self.now() + 1), exam::MOCK_SECONDS_EACH)
+                    }
+                    None => (exam::pick(&pool, exam::how_many(asked, pool.len()), self.now()), exam::SECONDS_EACH),
+                };
                 let questions: Vec<Value> = cards
                     .iter()
                     .filter_map(|card| {
                         let (page_title, ask) = self.ask(card)?;
-                        let Ask::Question(q) = ask else { return None };
                         let (page, _) = card.rsplit_once('#')?;
-                        Some(json!({
-                            "card": card, "page": page, "pageTitle": page_title,
-                            "prompt": q.prompt, "options": q.options, "pick": q.answer.indices().len(),
-                        }))
+                        let mut out = match ask {
+                            Ask::Question(q) => json!({ "kind": "choice", "prompt": q.prompt, "exhibit": q.exhibit, "options": q.options, "pick": q.answer.indices().len() }),
+                            Ask::Command(c) => json!({ "kind": "command", "prompt": c.prompt, "mode": c.mode }),
+                            Ask::Recall(_) => return None,
+                        };
+                        out["card"] = json!(card);
+                        out["page"] = json!(page);
+                        out["pageTitle"] = json!(page_title);
+                        Some(out)
                     })
                     .collect();
                 Ok(json!({
                     "scope": scope, "title": title, "asked": questions.len(),
-                    "limit": exam::limit_seconds(questions.len()), "questions": questions,
+                    "limit": questions.len() as u32 * each, "questions": questions,
                 }))
             }
             // Marks a finished paper, keeps the sitting, and sends back every
@@ -470,6 +548,9 @@ impl App {
                     card: String,
                     #[serde(default)]
                     choices: Vec<usize>,
+                    /// What was typed, for a command question.
+                    #[serde(default)]
+                    text: String,
                 }
                 let scope: String = arg(args, "scope")?;
                 let seconds: u32 = arg(args, "seconds").unwrap_or(0);
@@ -480,39 +561,54 @@ impl App {
                 let mut results = Vec::new();
                 let mut wrong = Vec::new();
                 let mut correct_n = 0u32;
+                let pools = self.mock_of(&scope).map(|bp| self.domain_pools(bp)).unwrap_or_default();
                 for g in &given {
-                    let Some((page_title, Ask::Question(q))) = self.ask(&g.card) else { continue };
-                    let mut picked = g.choices.clone();
-                    picked.sort_unstable();
-                    picked.dedup();
-                    let right = q.answer.indices();
-                    let correct = picked == right;
+                    let Some((page_title, ask)) = self.ask(&g.card) else { continue };
+                    let (page, _) = g.card.rsplit_once('#').unwrap_or((g.card.as_str(), ""));
+                    // A sitting feeds spaced review too, and a wrong answer
+                    // still goes to "Things I got wrong", as in the text.
+                    let (correct, mistake, mut out) = match ask {
+                        Ask::Question(q) => {
+                            let mut picked = g.choices.clone();
+                            picked.sort_unstable();
+                            picked.dedup();
+                            let right = q.answer.indices();
+                            let names = |ix: &[usize]| ix.iter().filter_map(|i| q.options.get(*i)).map(|o| format!("\"{o}\"")).collect::<Vec<_>>().join(" and ");
+                            let said = if picked.is_empty() { "I left this unanswered in exam practice:".to_string() } else { format!("I answered {} to:", names(&picked)) };
+                            let mistake = format!("{said} {} The answer is {}.", q.prompt, names(&right));
+                            (picked == right, mistake, json!({ "kind": "choice", "prompt": q.prompt, "exhibit": q.exhibit, "options": q.options, "chosen": picked, "answer": right, "why": q.why }))
+                        }
+                        Ask::Command(c) => {
+                            let typed = g.text.trim().to_string();
+                            let correct = c.answer.iter().any(|a| command_matches(&typed, a));
+                            let said = if typed.is_empty() { "I left this unanswered in exam practice:".to_string() } else { format!("I typed \"{typed}\" to:") };
+                            let mistake = format!("{said} {} The command is \"{}\".", c.prompt, c.answer[0]);
+                            (correct, mistake, json!({ "kind": "command", "prompt": c.prompt, "mode": c.mode, "typed": typed, "answer": c.answer[0], "why": c.why }))
+                        }
+                        Ask::Recall(_) => continue,
+                    };
                     if correct {
                         correct_n += 1;
                     } else {
                         wrong.push(g.card.clone());
                     }
-                    let names = |ix: &[usize]| ix.iter().filter_map(|i| q.options.get(*i)).map(|o| format!("\"{o}\"")).collect::<Vec<_>>().join(" and ");
-                    // A sitting feeds spaced review too, and a wrong answer
-                    // still goes to "Things I got wrong", as in the text.
-                    let mistake = (!correct).then(|| Piece {
-                        kind: PieceKind::Note,
-                        text: if picked.is_empty() {
-                            format!("I left this unanswered in exam practice: {} The answer is {}.", q.prompt, names(&right))
-                        } else {
-                            format!("I answered {} to: {} The answer is {}.", names(&picked), q.prompt, names(&right))
-                        },
-                        source: page_title.clone(),
-                        created: now,
-                    });
+                    let mistake = (!correct).then(|| Piece { kind: PieceKind::Note, text: mistake, source: page_title.clone(), created: now });
                     self.store.answer(&g.card, correct, mistake, now).map_err(s)?;
-                    let (page, _) = g.card.rsplit_once('#').unwrap_or((g.card.as_str(), ""));
-                    results.push(json!({
-                        "card": g.card, "page": page, "pageTitle": page_title,
-                        "prompt": q.prompt, "options": q.options,
-                        "chosen": picked, "answer": right, "correct": correct, "why": q.why,
-                    }));
+                    out["card"] = json!(g.card);
+                    out["page"] = json!(page);
+                    out["pageTitle"] = json!(page_title);
+                    out["correct"] = json!(correct);
+                    out["domain"] = json!(pools.iter().position(|d| d.2.contains(&g.card)));
+                    results.push(out);
                 }
+                let domains: Vec<Value> = pools
+                    .iter()
+                    .enumerate()
+                    .map(|(i, d)| {
+                        let of: Vec<&Value> = results.iter().filter(|r| r["domain"].as_u64() == Some(i as u64)).collect();
+                        json!({ "title": d.0, "weight": d.1, "asked": of.len(), "correct": of.iter().filter(|r| r["correct"] == true).count() })
+                    })
+                    .collect();
                 let asked = results.len() as u32;
                 let sitting = exam::Sitting { scope: scope.clone(), title: title.clone(), asked, correct: correct_n, seconds, ran_out, wrong };
                 let at = self.store.record_attempt(sitting, now).map_err(s)?;
@@ -521,7 +617,7 @@ impl App {
                     "scope": scope, "title": title, "asked": asked, "correct": correct_n,
                     "score": at.score(), "passed": at.passed(), "pass": exam::PASS,
                     "seconds": seconds, "ran_out": ran_out, "best": self.store.best_score(&scope),
-                    "sittings": self.store.attempts_for(&scope).len(), "results": results,
+                    "sittings": self.store.attempts_for(&scope).len(), "results": results, "domains": domains,
                 }))
             }
             // Your sittings, newest first; with `scope`, only that one's.
@@ -846,6 +942,47 @@ mod tests {
     }
 
     #[test]
+    fn a_mock_is_weighted_and_scored_by_domain() {
+        let (mut a, _d) = app();
+        for bp in ["mock:ccna-200-301-v1.1", "mock:ccna-200-301-v2.0"] {
+            let paper = a.call("exam_start", &json!({ "scope": bp, "count": 100 })).unwrap();
+            assert_eq!(paper["asked"], 100);
+            assert_eq!(paper["limit"], 7200);
+            let qs = paper["questions"].as_array().unwrap().clone();
+            let answers: Vec<Value> = qs.iter().map(|q| json!({ "card": q["card"], "choices": [] })).collect();
+            let out = a.call("exam_grade", &json!({ "scope": bp, "answers": answers })).unwrap();
+            let domains = out["domains"].as_array().unwrap();
+            assert_eq!(domains.iter().map(|d| d["asked"].as_u64().unwrap()).sum::<u64>(), 100);
+            for d in domains {
+                assert_eq!(d["asked"], d["weight"], "{bp}: {d}");
+            }
+        }
+    }
+
+    #[test]
+    fn typed_commands_are_marked_and_missed_ones_become_weak_spots() {
+        let (mut a, _d) = app();
+        assert!(a.call("exam_start", &json!({ "scope": "weak" })).is_err(), "nothing missed yet");
+        let (card, answer) = a
+            .question_pool("srwe")
+            .unwrap()
+            .1
+            .into_iter()
+            .find_map(|c| match a.ask(&c) {
+                Some((_, Ask::Command(q))) => Some((c, q.answer[0].clone())),
+                _ => None,
+            })
+            .expect("the book has command questions");
+        let grade = |a: &mut App, text: &str| a.call("exam_grade", &json!({ "scope": "srwe", "answers": [{ "card": card, "text": text }] })).unwrap();
+        assert_eq!(grade(&mut a, "no idea")["correct"], 0);
+        let weak = a.call("exam_start", &json!({ "scope": "weak" })).unwrap();
+        assert_eq!(weak["questions"][0]["kind"], "command");
+        assert!(weak["questions"][0]["answer"].is_null());
+        assert_eq!(grade(&mut a, &answer)["correct"], 1);
+        assert_eq!(a.call("exam_sets", &Value::Null).unwrap()["weak"], 0);
+    }
+
+    #[test]
     fn a_scope_that_is_not_there_says_so() {
         let (mut a, _d) = app();
         assert!(a.call("exam_start", &json!({ "scope": "nope" })).is_err());
@@ -942,7 +1079,7 @@ mod tests {
         assert!(def["state"]["cables"].is_array());
         let lib = a.call("library", &Value::Null).unwrap();
         let ch = &lib["books"][1]["chapters"][2]["pages"];
-        assert_eq!(ch.as_array().unwrap().last().unwrap()["passed"], true);
+        assert_eq!(ch.as_array().unwrap().iter().find(|p| p["lab"] == "srwe-03-router-on-a-stick").unwrap()["passed"], true);
         assert!(a.call("lab_def", &json!({ "id": "../secrets" })).is_err());
     }
 

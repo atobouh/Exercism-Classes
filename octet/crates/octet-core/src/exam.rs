@@ -25,6 +25,36 @@ pub const DEFAULT_COUNT: usize = 20;
 /// The most a single sitting will ask, however big the scope.
 pub const MAX_COUNT: usize = 60;
 
+/// Mock exam sizes. The real exam is about 100 questions in 120 minutes.
+pub const MOCK_COUNTS: [usize; 2] = [50, 100];
+
+/// Seconds a mock allows per question: 120 minutes for 100.
+pub const MOCK_SECONDS_EACH: u32 = 72;
+
+/// How many questions each domain gets in a paper of `count`, given each
+/// domain's `(weight, questions it has)`. Shares follow the weights by largest
+/// remainder; a domain that can't fill its share hands it to the others.
+pub fn quotas(domains: &[(u32, usize)], count: usize) -> Vec<usize> {
+    let total: u64 = domains.iter().map(|d| d.0 as u64).sum();
+    let count = count.min(domains.iter().map(|d| d.1).sum());
+    if total == 0 {
+        return vec![0; domains.len()];
+    }
+    let mut out: Vec<usize> = domains.iter().map(|d| ((count as u64 * d.0 as u64 / total) as usize).min(d.1)).collect();
+    let mut order: Vec<usize> = (0..domains.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse((count as u64 * domains[i].0 as u64 % total, domains[i].0)));
+    let mut left = count - out.iter().sum::<usize>();
+    while left > 0 {
+        for &i in &order {
+            if left > 0 && out[i] < domains[i].1 {
+                out[i] += 1;
+                left -= 1;
+            }
+        }
+    }
+    out
+}
+
 /// A sitting as it comes off the clock, before the store numbers and dates it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sitting {
@@ -162,6 +192,16 @@ mod tests {
         assert_eq!(how_many(Some(500), 500), MAX_COUNT);
         assert_eq!(how_many(Some(40), 7), 7);
         assert_eq!(how_many(Some(0), 500), 1);
+    }
+
+    #[test]
+    fn a_mock_follows_the_weights_and_fills_short_domains() {
+        let d = |a| [(20, a), (20, 500), (25, 500), (10, 500), (15, 500), (10, 500)];
+        assert_eq!(quotas(&d(500), 100), vec![20, 20, 25, 10, 15, 10]);
+        let short = quotas(&d(3), 100);
+        assert_eq!(short[0], 3);
+        assert_eq!(short.iter().sum::<usize>(), 100);
+        assert_eq!(quotas(&[(50, 2), (50, 2)], 100), vec![2, 2]);
     }
 
     #[test]

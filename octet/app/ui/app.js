@@ -293,6 +293,7 @@
   // A sitting shows nothing until the end, then everything, wrong ones first.
   let EX = null, exClock = null;
   const COUNTS = [10, 20, 40];
+  const mockCount = () => (+store.get('octet-mock-count') === 50 ? 50 : 100);
   const exCount = () => { const n = +(store.get('octet-exam-count') || 20); return COUNTS.includes(n) ? n : 20; };
   const mmss = s => `${Math.floor(s / 60)}:${String(Math.max(0, s) % 60).padStart(2, '0')}`;
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -321,6 +322,18 @@
         <span class="mark${markClass(best, pass)}${best == null ? ' none' : ''}">${best == null ? '' : best + '%'}</span>
       </button>`;
     };
+    const m = mockCount(), mins = Math.round(m * sets.mockEach / 60);
+    const mocks = sets.mocks.map(x => `<section class="ex-book ex-mock">
+      <h2>${esc(x.exam)}<span class="ex-when">${esc(x.valid)}</span></h2>
+      <div class="ex-doms">${x.domains.map(d => `<div class="ex-dom"><span class="ti">${esc(d.title)}</span><span class="wt">${d.weight}%</span>
+        <span class="ex-meter" title="${d.right} right of ${d.questions}"><i style="width:${d.questions ? d.right / d.questions * 100 : 0}%"></i></span>
+        <span class="qn">${d.right}/${d.questions}</span></div>`).join('')}</div>
+      <div class="ex-go"><button class="btn pri" type="button" data-sit="${esc(x.scope)}">Sit mock: ${m} questions, ${mins} min</button>
+        ${x.best == null ? '' : `<span class="mark${markClass(x.best, pass)}">best ${x.best}%</span>`}</div>
+    </section>`).join('');
+    const weak = sets.weak
+      ? `<button class="btn line" type="button" data-sit="weak">Drill ${plural(Math.min(sets.weak, n), 'weak spot')}${sets.weak > n ? ` of ${sets.weak}` : ''}</button>`
+      : '';
     const books = sets.books.map(b => `<section class="ex-book">
       <h2><span class="spn c-${esc(b.cloth)}"></span>${esc(b.title)}
         ${b.best == null ? '' : `<span class="mark${markClass(b.best, pass)} all">${b.best}%</span>`}</h2>
@@ -338,9 +351,12 @@
     $('#examIn').className = 'exam-in';
     $('#examIn').innerHTML = `<div class="lib-head">
         <h1>Exam practice</h1>
-        <p>A timed set drawn from what the books ask, a minute a question, and no feedback until you finish. ${pass}% is a pass. Every answer still counts towards your review.</p>
+        <p>Timed, with no feedback until you finish. Some questions show device output, some ask you to type the command. ${pass}% is a pass.</p>
       </div>
       <div class="ex-len"><span>Questions a sitting</span><div class="ex-seg" role="group" aria-label="Questions a sitting">${COUNTS.map(c => `<button type="button" data-count="${c}" aria-pressed="${c === n}">${c}</button>`).join('')}</div><span>${mmss(n * sets.each)} on the clock</span></div>
+      ${weak ? `<div class="ex-go">${weak}<span class="ex-when">Questions you got wrong last time</span></div>` : ''}
+      <div class="ex-len"><span>Mock exam size</span><div class="ex-seg" role="group" aria-label="Mock exam size">${sets.mockCounts.map(c => `<button type="button" data-mock="${c}" aria-pressed="${c === m}">${c}</button>`).join('')}</div><span>The bar under each domain is what you have right so far</span></div>
+      ${mocks}
       ${books}${past}`;
   };
 
@@ -359,16 +375,18 @@
   };
 
   const startExam = safe(async scope => {
-    const paper = await api('exam_start', { scope, count: exCount() });
-    EX = { ...paper, i: 0, picks: {}, left: paper.limit };
+    const paper = await api('exam_start', { scope, count: scope.startsWith('mock:') ? mockCount() : exCount() });
+    EX = { ...paper, i: 0, picks: {}, texts: {}, left: paper.limit };
     renderSit();
     startClock();
   });
 
+  const isAnswered = q => (q.kind === 'command' ? !!(EX.texts[q.card] || '').trim() : !!(EX.picks[q.card] || []).length);
+  const exhibit = x => (x.exhibit ? `<pre class="ex-exhibit">${esc(x.exhibit.replace(/\n$/, ''))}</pre>` : '');
   const renderSit = () => {
     const q = EX.questions[EX.i], picked = EX.picks[q.card] || [];
     const last = EX.i === EX.questions.length - 1;
-    const answered = EX.questions.filter(x => (EX.picks[x.card] || []).length).length;
+    const answered = EX.questions.filter(isAnswered).length;
     $('#examIn').className = 'exam-in sitting';
     $('#examIn').innerHTML = `<div class="ex-sit">
       <div class="ex-top">
@@ -377,8 +395,11 @@
       </div>
       <div class="ex-bar"><i style="width:${(EX.i / EX.questions.length) * 100}%"></i></div>
       <p class="ex-q">${esc(q.prompt)}</p>
+      ${exhibit(q)}
       ${q.pick > 1 ? `<p class="ex-pick">Choose ${q.pick}.</p>` : ''}
-      <div class="ex-opts">${q.options.map((o, i) => `<button type="button" data-opt="${i}" aria-pressed="${picked.includes(i)}"><span class="k">${i + 1}</span><span>${esc(o)}</span></button>`).join('')}</div>
+      ${q.kind === 'command'
+        ? `<label class="cmdline"><span class="pr">${esc(q.mode || '#')}</span><input id="exCmd" type="text" spellcheck="false" autocomplete="off" aria-label="Type the command" placeholder="Type it, then Enter" value="${esc(EX.texts[q.card] || '')}"></label>`
+        : `<div class="ex-opts">${q.options.map((o, i) => `<button type="button" data-opt="${i}" aria-pressed="${picked.includes(i)}"><span class="k">${i + 1}</span><span>${esc(o)}</span></button>`).join('')}</div>`}
       <div class="ex-acts">
         <button class="btn ghost" type="button" data-leave="1">Stop</button>
         <span class="sp"></span>
@@ -389,8 +410,10 @@
     </div>`;
     // Re-rendering throws focus back to the document, and a sitting is meant
     // to be answerable from the keyboard, so take it back.
-    lb.focus({ preventScroll: true });
+    ($('#exCmd') || lb).focus({ preventScroll: true });
   };
+  $('#examIn').addEventListener('input', e => { if (EX && e.target.id === 'exCmd') EX.texts[EX.questions[EX.i].card] = e.target.value; });
+  $('#examIn').addEventListener('keydown', e => { if (e.target.id === 'exCmd' && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); stepExam(1); } });
 
   const pickOpt = i => {
     const q = EX.questions[EX.i], had = EX.picks[q.card] || [];
@@ -411,7 +434,7 @@
   const finishExam = safe(async ranOut => {
     if (!EX) return;
     stopClock();
-    const answers = EX.questions.map(q => ({ card: q.card, choices: EX.picks[q.card] || [] }));
+    const answers = EX.questions.map(q => ({ card: q.card, choices: EX.picks[q.card] || [], text: EX.texts[q.card] || '' }));
     const out = await api('exam_grade', { scope: EX.scope, seconds: Math.max(0, EX.limit - EX.left), ran_out: !!ranOut, answers });
     EX = null;
     renderResults(out);
@@ -421,14 +444,15 @@
   const renderResults = r => {
     const wrong = r.results.filter(x => !x.correct).length;
     const item = x => `<article class="ex-item ${x.correct ? 'good' : 'bad'}">
-      <div class="hd"><span class="dot"></span>${x.correct ? 'Right' : x.chosen.length ? 'Wrong' : 'Not answered'}
+      <div class="hd"><span class="dot"></span>${x.correct ? 'Right' : (x.kind === 'command' ? x.typed : x.chosen.length) ? 'Wrong' : 'Not answered'}
         <a href="#" data-open="${esc(x.page)}">${esc(x.pageTitle)}</a></div>
       <p class="p">${esc(x.prompt)}</p>
-      <ul>${x.options.map((o, i) => {
+      ${exhibit(x)}
+      ${x.kind === 'command' ? `<ul><li class="right"><span class="m">✓</span><code>${esc(x.answer)}</code></li>${!x.correct && x.typed ? `<li class="chose wrong"><span class="m">✗</span><code>${esc(x.typed)}</code></li>` : ''}</ul>` : `<ul>${x.options.map((o, i) => {
         const right = x.answer.includes(i), chose = x.chosen.includes(i);
         const cls = right ? 'right' : chose ? 'chose wrong' : '';
         return `<li class="${cls}"><span class="m">${right ? '✓' : chose ? '✗' : ''}</span><span>${esc(o)}</span></li>`;
-      }).join('')}</ul>
+      }).join('')}</ul>`}
       ${x.why ? `<p class="why">${esc(x.why)}</p>` : ''}
     </article>`;
     $('#examIn').className = 'exam-in';
@@ -441,6 +465,8 @@
         <button class="btn pri" type="button" data-sit="${esc(r.scope)}">Sit it again</button>
         <button class="btn line" type="button" data-go="exam">Other sets</button>
       </div>
+      ${r.domains.length ? `<section class="ex-doms ex-book">${r.domains.map(d => `<div class="ex-dom"><span class="ti">${esc(d.title)}</span><span class="wt">${d.weight}%</span>
+        <span class="ex-meter"><i style="width:${d.asked ? d.correct / d.asked * 100 : 0}%"></i></span><span class="qn">${d.correct}/${d.asked}</span></div>`).join('')}</section>` : ''}
       <section class="ex-res">
         <h2>${wrong ? `${plural(wrong, 'question')} to go back over` : 'Every question, for the record'}</h2>
         ${r.results.map(item).join('')}
@@ -448,6 +474,8 @@
   };
 
   $('#examIn').addEventListener('click', e => {
+    const mc = e.target.closest('[data-mock]');
+    if (mc) { store.set('octet-mock-count', mc.dataset.mock); openExam(); return; }
     const c = e.target.closest('[data-count]');
     if (c) { store.set('octet-exam-count', c.dataset.count); openExam(); return; }
     const sit = e.target.closest('[data-sit]');
