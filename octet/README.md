@@ -105,6 +105,7 @@ The bench engine and the open lab have their own:
 
 ```
 node app/ui/bench/test/engine.test.mjs          # the network engine, no browser
+python3 content/code/netprog/test_netprog.py    # every program in the Network Programming book
 node app/ui/bench/test/labs.test.mjs            # every shipped lab, solved from a script
 cargo build -p octet-api --features dev-server
 node app/test/labs.e2e.mjs                      # the reader, the drawer, build a lab, ping, simulate, export, open it again (needs Playwright)

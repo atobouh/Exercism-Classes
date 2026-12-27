@@ -27,7 +27,7 @@
 
   /* ---------- library data ---------- */
   let LIB = null, cur = 'library', PAGE = null;
-  const SHORT = { itn: 'Networks', srwe: 'Switching', ensa: 'Enterprise', field: 'Field Guide' };
+  const SHORT = { itn: 'Networks', srwe: 'Switching', ensa: 'Enterprise', field: 'Field Guide', netprog: 'Programming' };
   const COL_ICON = {
     commands: '<path d="M3.5 5l3 3-3 3M8.5 11.5h4"/>',
     wrong: '<circle cx="8" cy="8" r="5.5"/><path d="M8 5.2v3.3M8 10.8v.1"/>',

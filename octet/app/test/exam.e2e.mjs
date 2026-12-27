@@ -33,7 +33,7 @@ try {
   // The sets: every book, and every chapter that has something to ask.
   await page.click('[data-go="exam"]');
   await page.locator('.ex-book').first().waitFor();
-  assert.equal(await page.locator('.ex-book:not(.ex-mock)').count(), 4, 'one section per book');
+  assert.equal(await page.locator('.ex-book:not(.ex-mock)').count(), 5, 'one section per book');
   assert.equal(await page.locator('.ex-mock').count(), 2, 'a mock for each version of the exam');
   assert.equal(await page.locator('.ex-mock').first().locator('.ex-dom').count(), 5, 'the newest first, with its five domains');
   const rows = page.locator('.ex-book:not(.ex-mock)').first().locator('.ex-row');

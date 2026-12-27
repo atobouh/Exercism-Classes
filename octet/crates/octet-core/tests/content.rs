@@ -7,7 +7,7 @@ fn the_shipped_library_loads() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
     let books = load_library(&root.join("books")).expect("content parses");
     let ids: Vec<&str> = books.iter().map(|b| b.id.as_str()).collect();
-    assert_eq!(ids, ["itn", "srwe", "ensa", "field"]);
+    assert_eq!(ids, ["itn", "srwe", "ensa", "field", "netprog"]);
     assert_eq!(books[0].chapters.len(), 17);
     assert_eq!(books[1].chapters.len(), 16);
     assert_eq!(books[2].chapters.len(), 14);

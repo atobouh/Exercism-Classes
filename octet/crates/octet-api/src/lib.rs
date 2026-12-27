@@ -844,7 +844,7 @@ mod tests {
     fn library_and_page() {
         let (mut a, _d) = app();
         let lib = a.call("library", &Value::Null).unwrap();
-        assert_eq!(lib["books"].as_array().unwrap().len(), 4);
+        assert_eq!(lib["books"].as_array().unwrap().len(), 5);
         let p = a.call("page", &json!({ "id": "srwe/03/03-vlan-trunks" })).unwrap();
         assert_eq!(p["page"]["meta"]["title"], "VLAN trunks");
         assert_eq!(p["links"][0]["title"], "What a VLAN is");
@@ -856,7 +856,7 @@ mod tests {
 
         // The scopes: four books, every chapter that has questions.
         let sets = a.call("exam_sets", &Value::Null).unwrap();
-        assert_eq!(sets["books"].as_array().unwrap().len(), 4);
+        assert_eq!(sets["books"].as_array().unwrap().len(), 5);
         assert_eq!(sets["pass"], 80);
         let itn = &sets["books"][0];
         assert_eq!(itn["scope"], "itn");
