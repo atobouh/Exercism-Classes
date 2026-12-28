@@ -16,6 +16,7 @@
 //
 //   net.simulate('PC-A', '10.0.0.2')    // the same ping, frame by frame, and why it stops
 
+import { createIOS, getConfig, setConfig, filterOutput } from './ios.js';
 import { createIPv6, isIp6, parse6, show6, split6 } from './ipv6.js';
 import { CATALOG, CABLES, MODULES, SFPS } from './catalog.js';
 
@@ -62,6 +63,7 @@ export function createNetwork(lab, opts = {}) {
     d.v6static = def.ipv6 ? split6(def.ipv6) : null; d.gw6 = def.gateway6 || ''; d.dhcp = !!def.dhcp; d.wifi = def.wifi ? { ssid: def.wifi.ssid || '', key: def.wifi.key || '' } : null; d.dns = def.dns || '';
     syncIfs(d);
     if (m.kind === 'switch') d.ifs.Vlan1 = iface({ shutdown: true, svi: true, mac: mac(ouiOf(d.kind)) });
+    d.factory = getConfig(d); d.startup = null;
     devs.push(d);
     return d;
   }
@@ -186,10 +188,11 @@ export function createNetwork(lab, opts = {}) {
   /* ---------- clock and logs ---------- */
   const later = [];
   const sessions = {};
-  function sess(d) { return sessions[d.id] || (sessions[d.id] = { lines: [], mode: d.kind === 'pc' ? 'pc' : 'user', ifc: null, vlan: null, hist: [] }); }
-  function say(d, text, cls = '') { const s = sess(d); s.lines.push({ text, cls }); if (s.lines.length > 800) s.lines.splice(0, 200); emit('say', d.id, text, cls); }
+  let via = null; // { dev, session, from } while a command typed over SSH runs
+  function sess(d) { if (via && via.dev === d.id) return via.session; return sessions[d.id] || (sessions[d.id] = { lines: [], mode: d.kind === 'pc' ? 'pc' : 'user', ifc: null, vlan: null, hist: [] }); }
+  function say(d, text, cls = '') { const to = via && via.dev === d.id ? D(via.from) : d; const s = via && via.dev === d.id ? sessions[via.from] : sess(d); s.lines.push({ text, cls }); if (s.lines.length > 800) s.lines.splice(0, 200); emit('say', to.id, text, cls); }
   function stamp() { const t = new Date(Date.now()); const p = n => String(n).padStart(2, '0'); return `*${t.toLocaleString('en-US', { month: 'short' })} ${String(t.getDate()).padStart(2, ' ')} ${p(t.getHours())}:${p(t.getMinutes())}:${p(t.getSeconds())}.${String(t.getMilliseconds()).padStart(3, '0')}`; }
-  function log(d, msg) { if (d.kind === 'pc' || d.kind === 'hub' || d.kind === 'ap' || quiet) return; say(d, `${stamp()}: ${msg}`, 'log'); emit('log', d.id, msg); }
+  function log(d, msg) { if (d.kind === 'pc' || d.kind === 'hub' || d.kind === 'ap' || quiet) return; d.logbuf = [...(d.logbuf || []), `${stamp()}: ${msg}`].slice(-60); say(d, `${stamp()}: ${msg}`, 'log'); emit('log', d.id, msg); }
   let quiet = false;
 
   /* ---------- links ---------- */
@@ -315,7 +318,7 @@ export function createNetwork(lab, opts = {}) {
       if (!fa || !fb || !fa._phys || fa.routed || fb.routed) continue;
       // BPDU guard: an edge port that hears another switch shuts itself down
       let tripped = false;
-      for (const [d, n, f] of [[a, na, fa], [b, nb, fb]]) if (f.bpduguard || (d.bpduDefault && edge(d, f))) { f.errd = true; f.tripped = true; tripped = true; log(d, `%SPANTREE-2-BLOCK_BPDUGUARD: Received BPDU on port ${n} with BPDU Guard enabled. Disabling port.`); log(d, `%PM-4-ERR_DISABLE: bpduguard error detected on ${short(n)}, putting ${short(n)} in err-disable state`); }
+      for (const [d, n, f] of [[a, na, fa], [b, nb, fb]]) if (f.bpduguard || (d.bpduDefault && edge(d, f))) { f.errd = true; f.errdAt = clock; f.errdBy = 'bpduguard'; f.tripped = true; tripped = true; log(d, `%SPANTREE-2-BLOCK_BPDUGUARD: Received BPDU on port ${n} with BPDU Guard enabled. Disabling port.`); log(d, `%PM-4-ERR_DISABLE: bpduguard error detected on ${short(n)}, putting ${short(n)} in err-disable state`); }
       if (tripped) { fa._phys = fb._phys = false; continue; }
       fa.toSwitch = fb.toSwitch = true;
       if (a !== b && !fa.susp && !fa.idle) links.push({ a, na, fa, b, nb, fb });
@@ -375,7 +378,7 @@ export function createNetwork(lab, opts = {}) {
     const fresh = ps.last !== smac;
     ps.last = smac; ps.hit = true;
     if (ps.violation !== 'protect') ps.count++;
-    if (ps.violation === 'shutdown') { f.errd = true; f.proto = false; log(d, `%PM-4-ERR_DISABLE: psecure-violation error detected on ${short(n)}, putting ${short(n)} in err-disable state`); }
+    if (ps.violation === 'shutdown') { f.errd = true; f.errdAt = clock; f.errdBy = 'psecure-violation'; f.proto = false; log(d, `%PM-4-ERR_DISABLE: psecure-violation error detected on ${short(n)}, putting ${short(n)} in err-disable state`); }
     if (ps.violation !== 'protect' && (fresh || ps.violation === 'shutdown')) log(d, `%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address ${smac} on port ${n}.`);
     return false;
   }
@@ -512,7 +515,7 @@ export function createNetwork(lab, opts = {}) {
   const routes = d => d.kind === 'router' || d.routing;
   // Static routes (distance 1) and OSPF (110): the longest match wins, then the lower distance.
   function candidates(d, dst) {
-    const st = d.routes.map(r => ({ ...r, ad: 1, proto: 'static' }));
+    const st = d.routes.map(r => ({ ...r, ad: r.ad || 1, proto: 'static' }));
     const os = d.ospf ? d.ospf.routes.map(r => ({ ...r, ad: 110, proto: 'ospf' })) : [];
     return [...st, ...os].filter(r => sameNet(dst, r.net, r.mask)).sort((x, y) => maskLen(y.mask) - maskLen(x.mask) || x.ad - y.ad);
   }
@@ -563,7 +566,7 @@ export function createNetwork(lab, opts = {}) {
     const seg = segment(d.id, r.n);
     const hit = seg.ends.find(e => answers(D(e.dev), e.n, r.nh));
     marks.push(...seg.path);
-    if (!hit) return { ok: false, why: 'arp', marks, at: d.id, n: r.n, pkt };
+    if (!hit || arpDropped(d, seg.path) || arpDropped(D(hit.dev), segment(hit.dev, hit.n).path)) return { ok: false, why: 'arp', marks, at: d.id, n: r.n, pkt };
     const nd = D(hit.dev);
     d.arp[r.nh] = { mac: (vips(nd, hit.n).find(v => v.ip === r.nh) || {}).mac || macOf(nd, hit.n), n: r.n };
     learn(seg.path, d, r.n);
@@ -761,9 +764,12 @@ export function createNetwork(lab, opts = {}) {
         for (const e of walk(A.d.id, x.n).ends) {
           const B = info.get(e.dev); if (!B || B === A) continue;
           const y = B.ifs.find(z => z.n === e.n); if (!y || y.passive || y.area !== x.area || !sameNet(x.ip, y.ip, x.mask) || x.mask !== y.mask) continue;
+          const fa = A.d.ifs[x.n], fb = B.d.ifs[e.n], hello = f => f.ospfHello || 10, dead = f => f.ospfDead || hello(f) * 4;
+          if (hello(fa) !== hello(fb) || dead(fa) !== dead(fb)) continue;
+          const stuck = (fa.mtu || 1500) !== (fb.mtu || 1500);
           const key = B.rid + '|' + x.n;
           if (seen[key] == null) seen[key] = instant ? -1e9 : clock;
-          nbrs.push({ rid: B.rid, dev: B.d.id, ip: y.ip, n: x.n, area: x.area, pri: y.pri, state: clock - seen[key] >= OSPF_FULL ? 'FULL' : 'INIT', theirN: e.n });
+          nbrs.push({ rid: B.rid, dev: B.d.id, ip: y.ip, n: x.n, area: x.area, pri: y.pri, state: clock - seen[key] >= OSPF_FULL ? (stuck ? 'EXSTART' : 'FULL') : 'INIT', theirN: e.n });
         }
       }
       for (const k of Object.keys(seen)) if (!nbrs.some(nb => nb.rid + '|' + nb.n === k)) delete seen[k];
@@ -775,7 +781,7 @@ export function createNetwork(lab, opts = {}) {
     for (const [, A] of info) for (const nb of A.nbrs) {
       const peers = A.nbrs.filter(z => z.n === nb.n);
       const all = [{ rid: A.rid, pri: (A.ifs.find(z => z.n === nb.n) || {}).pri ?? 1 }, ...peers].filter(z => z.pri > 0).sort((p, q) => q.pri - p.pri || ipn(q.rid) - ipn(p.rid));
-      nb.role = nb.n.startsWith('Serial') ? '-' : all[0] && all[0].rid === nb.rid ? 'DR' : all[1] && all[1].rid === nb.rid ? 'BDR' : 'DROTHER';
+      nb.role = nb.n.startsWith('Serial') || A.d.ifs[nb.n].ospfNet === 'point-to-point' ? '-' : all[0] && all[0].rid === nb.rid ? 'DR' : all[1] && all[1].rid === nb.rid ? 'BDR' : 'DROTHER';
     }
     // shortest paths from every router
     for (const [, A] of info) {
@@ -834,9 +840,29 @@ export function createNetwork(lab, opts = {}) {
     return null;
   }
   // Who answers a Discover from this client: a server on its LAN, or one a relay forwards to.
+  // An inspecting switch only believes a DHCP server, or an ARP from a host it
+  // hasn't handed an address, on a port marked trusted.
+  const snooping = (sw, vlan) => sw.snoop && sw.snoop.on && sw.snoop.vlans.includes(vlan);
+  function offerBlocked(w, end) {
+    for (let i = end.e; i >= 0; i = w.edges[i].parent) {
+      const edge = w.edges[i], sw = D(edge.a.dev);
+      if (sw.kind === 'switch' && snooping(sw, edge.vlan) && !((sw.ifs[edge.a.n].trust || {}).dhcp)) { log(sw, `%DHCP_SNOOPING-5-DHCP_SNOOPING_UNTRUSTED_PORT: DHCP_SNOOPING drop message on untrusted port ${short(edge.a.n)}`); return true; }
+    }
+    return false;
+  }
+  function arpDropped(from, path) {
+    if (from.kind !== 'pc' || from.dhcp) return false;
+    for (let i = 0; i < path.length; i += 2) {
+      const [dId, n] = path[i + 1], sw = D(dId); if (sw.kind !== 'switch' || !(sw.dai || []).length) continue;
+      const f = sw.ifs[n];
+      if (peerOf(dId, n) && peerOf(dId, n).dev === from.id && sw.dai.includes(f.vlan) && !((f.trust || {}).arp)) { log(sw, `%SW_DAI-4-DHCP_SNOOPING_DENY: 1 Invalid ARPs (Req) on ${short(n)}, vlan ${f.vlan}. ([${macOf(from, nicOf(from))}/${from.ip}])`); return true; }
+    }
+    return false;
+  }
   function dhcpFind(c) {
-    const ends = walk(c.id, nicOf(c)).ends;
+    const heard = walk(c.id, nicOf(c)), ends = heard.ends;
     for (const e of ends) {
+      if (offerBlocked(heard, e)) continue;
       const d = D(e.dev), f = d.ifs && d.ifs[e.n]; if (!f || !f.ip || !isOn(d)) continue;
       const here = dhcpServe(d, f.ip, macOf(c, nicOf(c)));
       if (here) return { ...here, via: d, n: e.n };
@@ -1127,17 +1153,24 @@ export function createNetwork(lab, opts = {}) {
     if (v.login === 'local' || proto === 'ssh') { s.ask = { ...ask, step: user ? 'password' : 'username' }; }
     else if (v.login === 'password' && v.password) s.ask = { ...ask, step: 'password' };
     else if (v.login === 'password') return say_('Password required, but none set\n\nConnection to host lost.');
-    else return say_(`${t.hostname}>\n[Connection to ${dst} closed.]`);
+    else open_(from, t, dst, false);
+  }
+  function open_(from, t, dst, privileged) {
+    sess(from).remote = { dev: t.id, dst, session: { lines: [], mode: privileged ? 'priv' : 'user', ifc: null, vlan: null, hist: [], vty: true } };
   }
   function answer(d, s, text) {
-    const q = s.ask, t = D(q.target), v = vty(t);
+    const q = s.ask;
+    if (q.kind === 'enable') { if (text === d.secret) { s.ask = null; s.mode = 'priv'; } else if (++q.tries >= 3) { s.ask = null; say(d, '% Bad secrets', 'err'); } return; }
+    if (q.kind === 'save') { if (!/^(y|n)/i.test(text)) return; if (/^y/i.test(text)) save(d); s.ask = { kind: 'reload', step: 'line', text: 'Proceed with reload? [confirm]' }; return; }
+    if (q.kind === 'reload') { s.ask = null; if (!/^n/i.test(text.trim())) powerCycle(d); return; }
+    const t = D(q.target), v = vty(t);
     if (q.step === 'username') { q.user = text.trim(); q.step = 'password'; return; }
     s.ask = null;
     const u = (t.users || {})[q.user];
     const ok = v.login === 'local' || q.proto === 'ssh' ? !!u && u.secret === text : v.password === text;
     if (!ok) return say(d, q.proto === 'ssh' ? 'Permission denied, please try again.' : '% Login invalid');
     logins.add(`${q.src}>${q.proto}>${t.id}`);
-    say(d, `\n${t.hostname}${u && u.privilege === 15 ? '#' : '>'}\nLogin succeeded. The session closes again here: type on ${t.hostname} through its console.\n[Connection to ${q.dst} closed.]`, 'ok');
+    open_(d, t, q.dst, u && u.privilege === 15);
   }
 
   /* ---------- the IOS command line ---------- */
@@ -1159,7 +1192,7 @@ export function createNetwork(lab, opts = {}) {
   // 1-9,20,30-35: how IOS writes a VLAN list
   const vlanText = l => { if (!l) return '1-4094'; if (!l.length) return 'none'; const r = []; for (let i = 0; i < l.length; i++) { let j = i; while (j + 1 < l.length && l[j + 1] === l[j] + 1) j++; r.push(j > i ? `${l[i]}-${l[j]}` : `${l[i]}`); i = j; } return r.join(','); };
   const C = [];
-  let v6;
+  let v6, io;
   const cmd = (modes, pat, fn, kind) => C.push({ modes: modes.split(' '), w: pat.split(' '), fn, kind });
   const err = t => ({ err: t });
   const cfgDone = d => later.push({ at: clock + 200, fn: () => log(d, '%SYS-5-CONFIG_I: Configured from console by console') });
@@ -1177,7 +1210,11 @@ export function createNetwork(lab, opts = {}) {
   }
   const kindOk = (c, d) => !c.kind || c.kind === d.kind || (c.kind === 'l3' && d.kind === 'switch' && !!d.m.l3) || (c.kind === 'routing' && (d.kind === 'router' || (d.kind === 'switch' && !!d.m.l3)));
   const EXEC = 'user priv';
-  cmd('user', 'enable', (d, s) => { s.mode = 'priv'; });
+  cmd('user', 'enable', (d, s) => {
+    if (d.secret && !quiet) { s.ask = { kind: 'enable', step: 'password', tries: 0 }; return; }
+    if (s.vty && !d.secret) return err('% No password set');
+    s.mode = 'priv';
+  });
   cmd('priv', 'disable', (d, s) => { s.mode = 'user'; });
   cmd(EXEC, 'exit', (d, s) => { s.mode = 'user'; return `\n${d.hostname} con0 is now available\n\nPress RETURN to get started.`; });
   cmd('priv', 'configure terminal', (d, s) => { s.mode = 'conf'; return 'Enter configuration commands, one per line.  End with CNTL/Z.'; });
@@ -1217,9 +1254,24 @@ export function createNetwork(lab, opts = {}) {
   cmd(EXEC, 'show controllers <if>', showCtl, 'router');
   cmd(EXEC, 'show version', d => `${d.m.software}\n\n${d.hostname} uptime is ${Math.max(0, Math.floor((clock - d.boot) / 60000))} minutes\ncisco ${d.m.platform} processor\n...`);
   cmd(EXEC, 'ping <ip>', (d, s, a) => iosPing(d, a[0]));
-  cmd('priv', 'copy running-config startup-config', () => 'Destination filename [startup-config]? \nBuilding configuration...\n[OK]');
-  cmd('priv', 'write memory', () => 'Building configuration...\n[OK]');
-  cmd('priv', 'reload', d => { powerCycle(d); return 'Proceed with reload? [confirm]\n'; });
+  const save = d => { d.startup = getConfig(d); };
+  const unsaved = d => JSON.stringify(getConfig(d)) !== JSON.stringify(d.startup || d.factory);
+  cmd('priv', 'copy running-config startup-config', d => { save(d); return 'Destination filename [startup-config]? \nBuilding configuration...\n[OK]'; });
+  cmd('priv', 'write memory', d => { save(d); return 'Building configuration...\n[OK]'; });
+  cmd('priv', 'write', d => { save(d); return 'Building configuration...\n[OK]'; });
+  cmd('priv', 'erase startup-config', d => { d.startup = null; return 'Erasing the nvram filesystem will remove all configuration files! Continue? [confirm]\n[OK]\nErase of nvram: complete'; });
+  cmd('priv', 'write erase', d => { d.startup = null; return '[OK]\nErase of nvram: complete'; });
+  cmd('priv', 'show startup-config', d => {
+    if (!d.startup) return 'startup-config is not present';
+    const now = JSON.parse(JSON.stringify(getConfig(d))), macs = d.macs, ifs = d.ifs;
+    d.ifs = Object.fromEntries(Object.entries(ifs).map(([n, f]) => [n, { ...f }]));
+    const keep = { ...d };
+    setConfig(d, d.startup, d.factory, iface);
+    const out = showRun(d);
+    Object.assign(d, keep); d.ifs = ifs; d.macs = macs; void now;
+    return out.replace(/Building configuration\.\.\.\n\nCurrent configuration : (\d+) bytes/, 'Using $1 out of 524288 bytes');
+  });
+  cmd('priv', 'reload', (d, s) => { s.ask = unsaved(d) ? { kind: 'save', step: 'line', text: 'System configuration has been modified. Save? [yes/no]: ' } : { kind: 'reload', step: 'line', text: 'Proceed with reload? [confirm]' }; });
   cmd('conf', 'hostname <word>', (d, s, a) => { d.hostname = a[0]; emit('change'); });
   cmd('conf', 'interface <if>', (d, s, a) => {
     const n = a[0];
@@ -1243,7 +1295,9 @@ export function createNetwork(lab, opts = {}) {
   cmd('conf', 'interface range <rest>', (d, s, a) => { const r = parseRange(d, a[0]); if (!r) return err("% Invalid input detected at '^' marker."); s.mode = 'if'; s.range = r; s.ifc = r[0]; }, 'switch');
   cmd('conf', 'vlan <num>', (d, s, a) => { const v = +a[0]; if (v < 1 || v > 4094) return err('% Bad VLAN list'); d.vlans[v] = d.vlans[v] || 'VLAN' + String(v).padStart(4, '0'); s.mode = 'vlan'; s.vlan = v; }, 'switch');
   cmd('conf', 'no vlan <num>', (d, s, a) => { delete d.vlans[+a[0]]; }, 'switch');
-  cmd('conf', 'ip route <ip> <mask> <hop>', (d, s, a) => { if (!validMask(a[1])) return err('%Inconsistent address and mask'); const net = netOf(a[0], a[1]); d.routes = d.routes.filter(r => !(r.net === net && r.mask === a[1])); d.routes.push({ net, mask: a[1], via: a[2] }); }, 'routing');
+  const addStatic = (d, a, ad) => { if (!validMask(a[1])) return err('%Inconsistent address and mask'); const net = netOf(a[0], a[1]); d.routes = d.routes.filter(r => !(r.net === net && r.mask === a[1] && (r.via === a[2] || (r.ad || 1) === ad))); d.routes.push(ad === 1 ? { net, mask: a[1], via: a[2] } : { net, mask: a[1], via: a[2], ad }); };
+  cmd('conf', 'ip route <ip> <mask> <hop>', (d, s, a) => addStatic(d, a, 1), 'routing');
+  cmd('conf', 'ip route <ip> <mask> <hop> <num>', (d, s, a) => addStatic(d, a, +a[3]), 'routing');
   cmd('conf', 'no ip route <ip> <mask> <hop>', (d, s, a) => { d.routes = d.routes.filter(r => !(r.net === netOf(a[0], a[1]) && r.mask === a[1])); }, 'routing');
   cmd('conf', 'ip routing', d => { d.routing = true; }, 'l3');
   cmd('conf', 'no ip routing', d => { d.routing = false; }, 'l3');
@@ -1251,6 +1305,7 @@ export function createNetwork(lab, opts = {}) {
   cmd('conf', 'enable secret <word>', (d, s, a) => { d.secret = a[0]; });
   cmd('conf', 'no ip domain-lookup', () => {});
   cmd('conf', 'service password-encryption', d => { d.encrypt = true; });
+  cmd('conf', 'no service password-encryption', d => { d.encrypt = false; });
   cmd('conf', 'banner motd <rest>', () => {});
   cmd('conf', 'line console <num>', (d, s) => { s.mode = 'line'; s.vty = false; });
   cmd('conf', 'line vty <num> <num>', (d, s) => { s.mode = 'line'; s.vty = true; });
@@ -1290,6 +1345,12 @@ export function createNetwork(lab, opts = {}) {
   const ping6 = (d, dst) => { const key = d.id + '>' + show6(parse6(dst)); tried.add(key); const r = v6.probe(d, dst); flash(r.marks); if (r.ok) pinged.add(key); return r; };
   cmd('user priv', 'ping <v6>', (d, s, a) => ios6(d, a[0]));
   cmd('user priv', 'ping ipv6 <v6>', (d, s, a) => ios6(d, a[0]));
+  io = createIOS({ devs, D, cmd, err, iface, natural, short, peerOf, isOn, ipn, netOf, maskLen, isIp, route, ospfIfs, ospfRid, ifStatus,
+    showRoute: d => showRoute(d), showMac: d => showMac(d), showVlan: d => showVlan(d),
+    showIpInterface: (d, n) => { const f = d.ifs[n], [st, pr] = ifStatus(d, n); return `${n} is ${st}, line protocol is ${pr}\n  Internet address is ${f.ip ? f.ip + '/' + maskLen(f.mask) : 'not set'}${f.ip ? `\n  Outgoing access list is ${f.aclOut || 'not set'}\n  Inbound  access list is ${f.aclIn || 'not set'}` : ''}`; },
+    showInterface: (d, n) => showInt(d, sess(d), [n]),
+    reaches: (d, ip) => sandbox(() => deliver(d, { src: null, dst: ip, proto: 'udp', dport: 123 }).ok),
+    trace: (d, dst) => sandbox(() => { const hops = []; let cur = d; for (let i = 0; i < 16 && cur; i++) { if (mine(cur, dst)) break; const r = route(cur, dst), o = r && owner(r.nh); if (!o || !deliver(cur, { src: null, dst: r.nh, proto: 'udp' }).ok) { hops.push(''); break; } hops.push(r.nh); if (r.nh === dst) break; cur = o.dev; } return hops; }) });
   const ios6 = (d, dst) => { const r = ping6(d, dst); return `Type escape sequence to abort.\nSending 5, 100-byte ICMP Echos to ${show6(parse6(dst)).toUpperCase()}, timeout is 2 seconds:\n${r.ok ? '!!!!!' : r.why === 'noroute' && r.at === d.id ? '% No valid route for destination' : '.....'}\nSuccess rate is ${r.ok ? '100 percent (5/5)' : '0 percent (0/5)'}`; };
   cmd('if', 'ip address <ip> <mask>', (d, s, a) => {
     const f = ifc(d, s);
@@ -1379,7 +1440,7 @@ export function createNetwork(lab, opts = {}) {
   cmd('priv', 'clear ip ospf process', d => { if (d.ospf) d.ospf.seen = {}; if (d.ospfCfg) d.ospfCfg.auto = ''; return 'Reset ALL OSPF processes? [no]: yes'; }, 'routing');
   cmd(EXEC, 'show ip ospf neighbor', d => {
     const o = d.ospf; if (!o) return '';
-    return '\nNeighbor ID     Pri   State           Dead Time   Address         Interface\n' + o.nbrs.map(nb => `${nb.rid.padEnd(16)}${String(nb.pri).padStart(3)}   ${(nb.state === 'FULL' ? `FULL/${nb.role === '-' ? ' -' : nb.role}` : 'INIT/DROTHER').padEnd(16)}00:00:3${(nb.rid.length % 9)}    ${nb.ip.padEnd(16)}${nb.n}`).join('\n');
+    return '\nNeighbor ID     Pri   State           Dead Time   Address         Interface\n' + o.nbrs.map(nb => `${nb.rid.padEnd(16)}${String(nb.pri).padStart(3)}   ${(nb.state === 'FULL' ? `FULL/${nb.role === '-' ? ' -' : nb.role}` : `${nb.state}/${nb.role === '-' ? ' -' : 'DROTHER'}`).padEnd(16)}00:00:3${(nb.rid.length % 9)}    ${nb.ip.padEnd(16)}${nb.n}`).join('\n');
   }, 'routing');
   cmd(EXEC, 'show ip ospf interface brief', d => {
     const o = d.ospf; if (!o) return '';
@@ -1505,8 +1566,10 @@ export function createNetwork(lab, opts = {}) {
     return { list: [], text: opts.map(t => '  ' + (t.startsWith('<') ? desc[t] : t.padEnd(20) + (HELP[t] || ''))).join('\n') || '% Unrecognized command' };
   }
   function prompt(devId) {
-    const d = D(devId), s = sess(d), h = d.hostname;
-    if (s.ask) return s.ask.step === 'username' ? 'Username: ' : 'Password: ';
+    const d = D(devId), s = sess(d);
+    if (s.remote && !(via && via.dev === s.remote.dev)) { via = { dev: s.remote.dev, session: s.remote.session, from: d.id }; try { return prompt(s.remote.dev); } finally { via = null; } }
+    const h = d.hostname;
+    if (s.ask) return s.ask.text || (s.ask.step === 'username' ? 'Username: ' : 'Password: ');
     if (d.kind === 'pc') return 'C:\\>';
     return { user: h + '>', priv: h + '#', conf: h + '(config)#', ospf6: h + '(config-rtr)#', if: h + (s.range ? '(config-if-range)#' : s.ifc && s.ifc.includes('.') ? '(config-subif)#' : '(config-if)#'), vlan: h + '(config-vlan)#', line: h + '(config-line)#', ospf: h + '(config-router)#', dhcp: h + '(dhcp-config)#', acl: h + (s.aclExt ? '(config-ext-nacl)#' : '(config-std-nacl)#') }[s.mode];
   }
@@ -1528,15 +1591,33 @@ export function createNetwork(lab, opts = {}) {
   function exec(devId, line) {
     const d = D(devId); if (!d) throw new Error(`no device ${devId}`);
     const s = sess(d), pr = prompt(devId);
-    if (s.ask && !quiet) { say(d, pr + (s.ask.step === 'username' ? line : ''), 'cmd'); answer(d, s, line); emit('change'); return; }
+    if (s.ask && !quiet) { say(d, pr + (s.ask.step === 'password' ? '' : line), 'cmd'); answer(d, s, line); emit('change'); return; }
+    if (s.remote && !(via && via.dev === s.remote.dev)) {
+      const r = s.remote, t = D(r.dev);
+      const close = () => { s.remote = null; say(d, `[Connection to ${r.dst} closed by foreign host]`); };
+      if (/^(exit|logout|quit)$/i.test(line.trim()) && (r.session.mode === 'user' || r.session.mode === 'priv') && !r.session.ask) { say(d, pr + line, 'cmd'); close(); return; }
+      if (!deliver(d, { src: null, dst: r.dst, proto: 'tcp', dport: 22 }).ok) { s.remote = null; say(d, 'Connection to the host lost.', 'err'); return; }
+      say(d, pr + line, 'cmd');
+      via = { dev: r.dev, session: r.session, from: d.id };
+      try { run(t, line); } finally { via = null; }
+      emit('change'); return;
+    }
     if (!quiet) say(d, pr + line, 'cmd');
+    run(d, line);
+  }
+  function run(d, line) {
+    const devId = d.id, s = sess(d), pr = prompt(devId);
+    if (s.ask && !quiet) { answer(d, s, line); return; }
     if (!line.trim()) return;
     s.hist.push(line);
     if (d.kind === 'pc') { runPC(d, line); emit('change'); return; }
     if (d.kind === 'ap') { say(d, 'This access point is set up with the settings above: the SSID it broadcasts, its key, and an address to manage it by.'); return; }
     if (d.kind === 'hub') return;
     if (!isOn(d) && !quiet) return;
-    let ws = words(line, d), mode = s.mode, isDo = false;
+    let mode = s.mode, isDo = false;
+    const piped = /^(.*?)\s*\|\s*(\S+)\s+(.+)$/.exec(line);
+    const filter = piped && /^(do\s+)?sh/i.test(piped[1].trim()) ? piped : null;
+    let ws = words(filter ? filter[1] : line, d);
     if (/^do$/i.test(ws[0]) && !['user', 'priv'].includes(mode)) { ws = ws.slice(1); mode = 'priv'; isDo = true; }
     const m = match(d, mode, ws);
     if (m.bad !== undefined) { let col = pr.length, idx = 0; const raw = line.split(/(\s+)/); let wi = 0; for (const part of raw) { if (!part.trim()) { idx += part.length; continue; } if (wi === m.bad) break; idx += part.length; wi++; } col += idx; say(d, ' '.repeat(col) + '^\n% Invalid input detected at \'^\' marker.', 'err'); const t = tips && modeTip(d, mode, ws, line); if (t) say(d, t, 'tip'); return; }
@@ -1552,7 +1633,11 @@ export function createNetwork(lab, opts = {}) {
       const po = d.ifs[s.ifc];
       for (const f of Object.values(d.ifs)) if (f.chan === +s.ifc.slice(12)) { for (const k of [...SHARED, 'modeSet']) f[k] = po[k]; if (f.shutdown !== po.shutdown && /shutdown/.test(m.c.w.join(' '))) { f.shutdown = po.shutdown; if (!po.shutdown) f.wasShut = true; } }
     }
-    if (r && r.err) say(d, r.err, 'err'); else if (r && !quiet) say(d, r);
+    if (r && r.err) say(d, r.err, 'err');
+    else if (r && !quiet) {
+      const out = filter ? filterOutput(r, filter[2], filter[3]) : r;
+      if (out === null) say(d, "% Invalid input detected at '^' marker.", 'err'); else if (out) say(d, out);
+    }
     evalLinks(); if (anyFhrp()) fhrp(); emit('change');
   }
   function configure(devId, text) { // apply a starting config without noise
@@ -1614,6 +1699,7 @@ export function createNetwork(lab, opts = {}) {
     if (f.sub && f.encap) o += ` encapsulation dot1Q ${f.encap}${f.nativeTag ? ' native' : ''}\n`;
     if (f.routed) { o += ' no switchport\n'; if (f.chan) o += ` channel-group ${f.chan} mode ${f.chanMode}\n`; }
     else if (d.kind === 'switch' && !f.svi) { if (f.mode === 'trunk') { if (f.native !== 1) o += ` switchport trunk native vlan ${f.native}\n`; if (f.allowed) o += ` switchport trunk allowed vlan ${vlanText(f.allowed)}\n`; o += ' switchport mode trunk\n'; } else { if (f.vlan !== 1) o += ` switchport access vlan ${f.vlan}\n`; if (f.vlan !== 1 || f.portfast || f.modeSet) o += ' switchport mode access\n'; } if (f.psec) { const p = f.psec; if (p.max !== 1) o += ` switchport port-security maximum ${p.max}\n`; if (p.violation !== 'shutdown') o += ` switchport port-security violation ${p.violation}\n`; if (p.sticky) o += ' switchport port-security mac-address sticky\n'; for (const m of p.macs) if (m.type !== 'SecureDynamic') o += ` switchport port-security mac-address ${m.type === 'SecureSticky' ? 'sticky ' : ''}${m.mac}\n`; if (p.on) o += ' switchport port-security\n'; } if (f.chan) o += ` channel-group ${f.chan} mode ${f.chanMode}\n`; if (f.portfast) o += ' spanning-tree portfast\n'; if (f.bpduguard) o += ' spanning-tree bpduguard enable\n'; if (f.guard) o += ` spanning-tree guard ${f.guard}\n`; if (f.stpCost) o += ` spanning-tree cost ${f.stpCost}\n`; }
+    o += io.portLines(f);
     o += v6.runIf(d, n);
     o += f.ip ? ` ip address ${f.ip} ${f.mask}\n` : (d.kind === 'router' || f.svi || f.routed ? ' no ip address\n' : '');
     if (f.helper) o += ` ip helper-address ${f.helper}\n`;
@@ -1634,6 +1720,7 @@ export function createNetwork(lab, opts = {}) {
     let o = `Building configuration...\n\nCurrent configuration : ${1200 + Object.keys(d.ifs).length * 40} bytes\n!\nversion ${d.kind === 'router' ? '17.9' : '15.2'}\n!\nhostname ${d.hostname}\n!\n${d.secret ? 'enable secret 9 $9$' + 'nhEmQVczB7dqsO$X.HsgL6x1il0RxkOSSvyQYwucySCt7qFm4v7pqCxkKM\n!\n' : ''}`;
     if (d.routing) o += 'ip routing\n!\n';
     o += v6.runGlobal(d);
+    o += io.globalLines(d);
     for (const [name, u] of Object.entries(d.users || {})) o += `username ${name}${u.privilege > 1 ? ` privilege ${u.privilege}` : ''} secret 9 $9$Lh2kQ0pXv8n1$hidden\n`;
     if (d.domain) o += `ip domain name ${d.domain}\n`;
     if (d.kind === 'switch') { const st = `${d.stpMode ? `spanning-tree mode ${d.stpMode}\n` : ''}${d.pfDefault ? 'spanning-tree portfast default\n' : ''}${d.bpduDefault ? 'spanning-tree portfast bpduguard default\n' : ''}${Object.entries(d.stpPrio || {}).map(([v, p]) => `spanning-tree vlan ${v} priority ${p}\n`).join('')}`; if (st) o += st + '!\n'; }
@@ -1644,7 +1731,7 @@ export function createNetwork(lab, opts = {}) {
     for (const n of Object.keys(d.ifs).sort(natural)) o += runIf(d, n, d.ifs[n]) + '!\n';
     if (d.ospfCfg) { const c = d.ospfCfg; o += `router ospf ${c.pid}\n${c.rid ? ` router-id ${c.rid}\n` : ''}${c.ref && c.ref !== 100 ? ` auto-cost reference-bandwidth ${c.ref}\n` : ''}${c.passive.map(n => ` passive-interface ${n}\n`).join('')}${c.nets.map(x => ` network ${x.ip} ${x.wc} area ${x.area}\n`).join('')}${c.defOrig ? ` default-information originate${c.defOrig === 'always' ? ' always' : ''}\n` : ''}!\n`; }
     if (d.nat) { for (const [n, p] of Object.entries(d.nat.pools)) o += `ip nat pool ${n} ${p.start} ${p.end} netmask ${p.mask}\n`; for (const r of d.nat.rules) o += `ip nat inside source list ${r.acl} ${r.iface ? `interface ${r.iface}` : `pool ${r.pool}`}${r.overload ? ' overload' : ''}\n`; for (const x of d.nat.statics) o += `ip nat inside source static ${x.local} ${x.global}\n`; }
-    for (const r of d.routes) o += `ip route ${r.net} ${r.mask} ${r.via}\n`;
+    for (const r of d.routes) o += `ip route ${r.net} ${r.mask} ${r.via}${r.ad ? ' ' + r.ad : ''}\n`;
     o += v6.runTail(d);
     for (const [name, a] of Object.entries(d.acls || {})) {
       if (/^\d+$/.test(name)) o += a.entries.map(e => `access-list ${name} ${a.ext ? e.text : aceShow(e, false).replace(/, wildcard bits /, ' ')}\n`).join('');
@@ -1711,9 +1798,13 @@ export function createNetwork(lab, opts = {}) {
     o += def ? `Gateway of last resort is ${isIp(def.via) ? def.via : '0.0.0.0'} to network 0.0.0.0\n\n` : 'Gateway of last resort is not set\n\n';
     const lines = [];
     for (const [n, f] of Object.entries(d.ifs)) if (f.ip && f.proto) { lines.push([netOf(f.ip, f.mask), `C        ${netOf(f.ip, f.mask)}/${maskLen(f.mask)} is directly connected, ${n}`]); lines.push([f.ip, `L        ${f.ip}/32 is directly connected, ${n}`]); }
-    for (const r of d.routes) lines.push([r.net, `S${r.net === '0.0.0.0' ? '*' : ' '}       ${r.net}/${maskLen(r.mask)} [1/0] ${isIp(r.via) ? 'via ' + r.via : 'is directly connected, ' + r.via}`]);
-    // OSPF, unless a static route for the same prefix wins on distance
-    for (const r of d.ospf ? d.ospf.routes : []) if (!d.routes.some(x => x.net === r.net && x.mask === r.mask)) lines.push([r.net, `${r.ext ? 'O*E2' : 'O   '}     ${r.net}/${maskLen(r.mask)} [110/${r.cost}] via ${r.via}, 00:0${1 + (r.cost % 8)}:${String(10 + (r.cost * 7) % 49)}, ${r.n}`]);
+    // one entry per prefix: the lowest administrative distance that can be used
+    const best = new Map();
+    const usable = r => (r.ad === 110 ? true : isIp(r.via) ? ipsOf(d).some(x => x.up && sameNet(x.ip, r.via, x.mask)) : !!(d.ifs[r.via] && d.ifs[r.via].proto));
+    for (const r of [...d.routes.map(r => ({ ...r, ad: r.ad || 1 })), ...(d.ospf ? d.ospf.routes.map(r => ({ ...r, ad: 110 })) : [])]) {
+      const k = r.net + '/' + r.mask; if (usable(r) && (!best.has(k) || r.ad < best.get(k).ad)) best.set(k, r);
+    }
+    for (const r of best.values()) lines.push([r.net, r.ad === 110 ? `${r.ext ? 'O*E2' : 'O   '}     ${r.net}/${maskLen(r.mask)} [110/${r.cost}] via ${r.via}, 00:0${1 + (r.cost % 8)}:${String(10 + (r.cost * 7) % 49)}, ${r.n}` : `S${r.net === '0.0.0.0' ? '*' : ' '}       ${r.net}/${maskLen(r.mask)} [${r.ad}/0] ${isIp(r.via) ? 'via ' + r.via : 'is directly connected, ' + r.via}`]);
     return o + lines.sort((a, b) => ipn(a[0]) - ipn(b[0])).map(l => l[1]).join('\n');
   }
   function showArp(d) {
@@ -1807,8 +1898,9 @@ export function createNetwork(lab, opts = {}) {
   }
 
   /* ---------- power ---------- */
-  function powerCycle(d) { d.power = true; d.boot = clock + 2600; for (const f of Object.values(d.ifs)) f.upSince = clock; log(d, '%SYS-5-RELOAD: Reload requested by console.'); evalLinks(); emit('change'); }
-  function setPower(devId, on) { const d = D(devId); if (on && !d.power) { d.power = true; d.boot = clock + 2600; } else if (!on) d.power = false; evalLinks(); emit('change'); }
+  const reboot = d => { if (d.factory) setConfig(d, d.startup, d.factory, iface); d.arp = {}; d.macs = {}; d.ospf = d.ospf6 = null; d.logbuf = []; if (sessions[d.id]) Object.assign(sessions[d.id], { mode: 'user', ask: null, range: null, ifc: null }); };
+  function powerCycle(d) { if (d.kind === 'router' || d.kind === 'switch') reboot(d); d.power = true; d.boot = clock + 2600; for (const f of Object.values(d.ifs)) f.upSince = clock; log(d, '%SYS-5-RELOAD: Reload requested by console.'); evalLinks(); emit('change'); }
+  function setPower(devId, on) { const d = D(devId); if (on && !d.power) { if (d.kind === 'router' || d.kind === 'switch') reboot(d); d.power = true; d.boot = clock + 2600; } else if (!on) d.power = false; evalLinks(); emit('change'); }
 
   /* ---------- tasks ---------- */
   const consoleFrom = devId => { const c = cables.find(c => isCon(c) && c.a && c.b && [c.a.dev, c.b.dev].includes(devId)); return c ? (c.a.dev === devId ? c.b.dev : c.a.dev) : null; };
@@ -1862,6 +1954,7 @@ export function createNetwork(lab, opts = {}) {
   /* ---------- build the lab ---------- */
   for (const def of lab.devices || lab.device || []) addDevice(def);
   for (const def of lab.devices || lab.device || []) if (def.config) configure(def.id, def.config);
+  for (const d of devs) if (d.kind === 'router' || d.kind === 'switch') d.startup = getConfig(d); // a lab's devices arrive with their configuration saved
   for (const c of lab.cables || lab.cable || []) plug(c.type || 'straight', c.a, c.b, { dce: c.dce });
   // labs can start with every device already booted
   if (lab.booted || opts.booted) {
@@ -1880,6 +1973,7 @@ export function createNetwork(lab, opts = {}) {
     evalLinks();
     if (clock - protoAt >= 500) {
       protoAt = clock;
+      for (const d of devs) if (d.recovery) for (const [n, f] of Object.entries(d.ifs)) if (f.errd && d.recovery.some(c => c === f.errdBy || c === 'all') && clock - f.errdAt >= (d.recoveryEvery || 300) * 1000) { f.errd = false; if (f.psec) f.psec.macs = f.psec.macs.filter(m => m.type !== 'SecureDynamic'); log(d, `%PM-4-ERR_RECOVER: Attempting to recover from ${f.errdBy} err-disable state on ${short(n)}`); }
       if (anyFhrp()) fhrp();
       if (v6.any()) v6.ospfRun(false, clock);
       const before = JSON.stringify(devs.map(d => d.ospf ? d.ospf.nbrs.map(n => n.state) : 0));
@@ -1893,7 +1987,7 @@ export function createNetwork(lab, opts = {}) {
 
   function snapshot() {
     return {
-      clock, devices: devs.map(d => ({ id: d.id, model: d.model, modules: { ...d.modules }, sfp: { ...d.sfp }, routing: d.routing, x: d.x, y: d.y, hostname: d.hostname, power: d.power, ip: d.ip, mask: d.mask, pcgw: d.pcgw, routes: d.routes, vlans: d.vlans, stpPrio: d.stpPrio || null, stpMode: d.stpMode || '', pfDefault: !!d.pfDefault, bpduDefault: !!d.bpduDefault, gw: d.gw, secret: d.secret, v6routing: !!d.v6routing, routes6: d.routes6 || null, ospf6Cfg: d.ospf6Cfg || null, users: d.users || null, domain: d.domain || '', rsa: d.rsa || 0, vty: d.vty || null, encrypt: !!d.encrypt, acls: d.acls || null, nat: d.nat || null, ospfCfg: d.ospfCfg || null, dhcpPools: d.dhcpPools || null, dhcpExcl: d.dhcpExcl || null, dhcpBind: d.dhcpBind || null, dhcp: !!d.dhcp, apipa: !!d.apipa, dns: d.dns || '', wifi: d.wifi || null, ifs: Object.fromEntries(Object.entries(d.ifs).map(([n, f]) => [n, { shutdown: f.shutdown, ip: f.ip, mask: f.mask, mode: f.mode, vlan: f.vlan, native: f.native, portfast: f.portfast, clock: f.clock, desc: f.desc, encap: f.encap, sub: f.sub, parent: f.parent, svi: f.svi, routed: f.routed, mac: f.mac, nativeTag: f.nativeTag, allowed: f.allowed || null, loop: f.loop || undefined, aclIn: f.aclIn || undefined, aclOut: f.aclOut || undefined, nat: f.nat || undefined, helper: f.helper || undefined, ospfCost: f.ospfCost || undefined, ospfArea: f.ospfArea ?? undefined, ospfPri: f.ospfPri ?? undefined, bw: f.bw || undefined, chan: f.chan || undefined, chanMode: f.chanMode || undefined, po: f.po || undefined, psec: f.psec ? JSON.parse(JSON.stringify(f.psec)) : undefined, hsrp: f.hsrp ? JSON.parse(JSON.stringify(f.hsrp)) : undefined, vrrp: f.vrrp ? JSON.parse(JSON.stringify(f.vrrp)) : undefined, v6: f.v6 ? f.v6.map(a => ({ ...a })) : undefined, v6on: f.v6on || undefined, v6auto: f.v6auto || undefined, ospf6: f.ospf6 || undefined, errd: f.errd || undefined, tripped: f.tripped || undefined, bpduguard: f.bpduguard || undefined, guard: f.guard || undefined, stpCost: f.stpCost || undefined, modeSet: f.modeSet || undefined }])) })),
+      clock, devices: devs.map(d => ({ id: d.id, model: d.model, modules: { ...d.modules }, sfp: { ...d.sfp }, routing: d.routing, x: d.x, y: d.y, hostname: d.hostname, power: d.power, ip: d.ip, mask: d.mask, pcgw: d.pcgw, routes: d.routes, vlans: d.vlans, stpPrio: d.stpPrio || null, stpMode: d.stpMode || '', pfDefault: !!d.pfDefault, bpduDefault: !!d.bpduDefault, gw: d.gw, secret: d.secret, startup: d.startup, extra: d.extra || null, noCdp: !!d.noCdp, lldp: !!d.lldp, snoop: d.snoop || null, dai: d.dai || null, recovery: d.recovery || null, recoveryEvery: d.recoveryEvery || 0, v6routing: !!d.v6routing, routes6: d.routes6 || null, ospf6Cfg: d.ospf6Cfg || null, users: d.users || null, domain: d.domain || '', rsa: d.rsa || 0, vty: d.vty || null, encrypt: !!d.encrypt, acls: d.acls || null, nat: d.nat || null, ospfCfg: d.ospfCfg || null, dhcpPools: d.dhcpPools || null, dhcpExcl: d.dhcpExcl || null, dhcpBind: d.dhcpBind || null, dhcp: !!d.dhcp, apipa: !!d.apipa, dns: d.dns || '', wifi: d.wifi || null, ifs: Object.fromEntries(Object.entries(d.ifs).map(([n, f]) => [n, { shutdown: f.shutdown, ip: f.ip, mask: f.mask, mode: f.mode, vlan: f.vlan, native: f.native, portfast: f.portfast, clock: f.clock, desc: f.desc, encap: f.encap, sub: f.sub, parent: f.parent, svi: f.svi, routed: f.routed, mac: f.mac, nativeTag: f.nativeTag, allowed: f.allowed || null, loop: f.loop || undefined, aclIn: f.aclIn || undefined, aclOut: f.aclOut || undefined, nat: f.nat || undefined, helper: f.helper || undefined, ospfCost: f.ospfCost || undefined, ospfArea: f.ospfArea ?? undefined, ospfPri: f.ospfPri ?? undefined, bw: f.bw || undefined, chan: f.chan || undefined, chanMode: f.chanMode || undefined, po: f.po || undefined, psec: f.psec ? JSON.parse(JSON.stringify(f.psec)) : undefined, hsrp: f.hsrp ? JSON.parse(JSON.stringify(f.hsrp)) : undefined, vrrp: f.vrrp ? JSON.parse(JSON.stringify(f.vrrp)) : undefined, v6: f.v6 ? f.v6.map(a => ({ ...a })) : undefined, v6on: f.v6on || undefined, v6auto: f.v6auto || undefined, ospf6: f.ospf6 || undefined, ospfHello: f.ospfHello, ospfDead: f.ospfDead, ospfNet: f.ospfNet, mtu: f.mtu, voice: f.voice, trust: f.trust, noCdp: f.noCdp, extra: f.extra, errd: f.errd || undefined, tripped: f.tripped || undefined, bpduguard: f.bpduguard || undefined, guard: f.guard || undefined, stpCost: f.stpCost || undefined, modeSet: f.modeSet || undefined }])) })),
       cables: cables.filter(c => c.a && c.b).map(c => ({ id: c.id, type: c.type, a: c.a, b: c.b, dce: c.dce })),
       opened: [...opened], pinged: [...pinged], tried: [...tried], logins: [...logins],
     };
@@ -1906,7 +2000,7 @@ export function createNetwork(lab, opts = {}) {
       if (sd.modules) { d.modules = { ...sd.modules }; d.m = modelOf(CATALOG[d.model], d.modules); syncIfs(d); }
       if (sd.sfp) d.sfp = { ...sd.sfp };
       d.routing = !!sd.routing;
-      Object.assign(d, { x: sd.x, y: sd.y, hostname: sd.hostname, power: sd.power !== false, ip: sd.ip, mask: sd.mask, pcgw: sd.pcgw, routes: sd.routes || [], vlans: sd.vlans || d.vlans, stpPrio: sd.stpPrio || undefined, stpMode: sd.stpMode || '', pfDefault: !!sd.pfDefault, bpduDefault: !!sd.bpduDefault, gw: sd.gw || '', secret: sd.secret || '', v6routing: !!sd.v6routing, routes6: sd.routes6 || undefined, ospf6Cfg: sd.ospf6Cfg || null, users: sd.users || undefined, domain: sd.domain || '', rsa: sd.rsa || 0, vty: sd.vty || undefined, encrypt: !!sd.encrypt, acls: sd.acls || undefined, nat: sd.nat || undefined, ospfCfg: sd.ospfCfg || null, dhcpPools: sd.dhcpPools || undefined, dhcpExcl: sd.dhcpExcl || undefined, dhcpBind: sd.dhcpBind || undefined, dhcp: !!sd.dhcp, apipa: !!sd.apipa, dns: sd.dns || '', wifi: sd.wifi || d.wifi || null });
+      Object.assign(d, { x: sd.x, y: sd.y, hostname: sd.hostname, power: sd.power !== false, ip: sd.ip, mask: sd.mask, pcgw: sd.pcgw, routes: sd.routes || [], vlans: sd.vlans || d.vlans, stpPrio: sd.stpPrio || undefined, stpMode: sd.stpMode || '', pfDefault: !!sd.pfDefault, bpduDefault: !!sd.bpduDefault, gw: sd.gw || '', secret: sd.secret || '', startup: sd.startup !== undefined ? sd.startup : d.startup, extra: sd.extra || undefined, noCdp: !!sd.noCdp, lldp: !!sd.lldp, snoop: sd.snoop || undefined, dai: sd.dai || undefined, recovery: sd.recovery || undefined, recoveryEvery: sd.recoveryEvery || 0, v6routing: !!sd.v6routing, routes6: sd.routes6 || undefined, ospf6Cfg: sd.ospf6Cfg || null, users: sd.users || undefined, domain: sd.domain || '', rsa: sd.rsa || 0, vty: sd.vty || undefined, encrypt: !!sd.encrypt, acls: sd.acls || undefined, nat: sd.nat || undefined, ospfCfg: sd.ospfCfg || null, dhcpPools: sd.dhcpPools || undefined, dhcpExcl: sd.dhcpExcl || undefined, dhcpBind: sd.dhcpBind || undefined, dhcp: !!sd.dhcp, apipa: !!sd.apipa, dns: sd.dns || '', wifi: sd.wifi || d.wifi || null });
       for (const [n, f] of Object.entries(sd.ifs || {})) d.ifs[n] = Object.assign(d.ifs[n] || iface({}), f, { phys: false, proto: false, upSince: clock });
     }
     cables.length = 0;

@@ -535,8 +535,14 @@ const last = (net, dev) => net.session(dev).lines.slice(-1)[0].text;
   run(net, 'A', ['wrong']);
   assert.match(last(net, 'A'), /Permission denied/);
   run(net, 'A', ['ssh bob@10.0.0.1', 'Pa55word']);
-  assert.match(last(net, 'A'), /Login succeeded/);
+  assert.equal(net.prompt('A'), 'R1>', 'a session on the router');
   assert.ok(!net.session('A').lines.some(l => l.text.includes('Pa55word')), 'the password is not echoed');
+  run(net, 'A', ['show ip interface brief']);
+  assert.match(last(net, 'A'), /GigabitEthernet0\/0\/0\s+10\.0\.0\.1/);
+  run(net, 'A', ['enable']);
+  assert.match(last(net, 'A'), /No password set/);
+  run(net, 'A', ['exit']);
+  assert.equal(net.prompt('A'), 'C:\\>');
   run(net, 'R1', ['conf t', 'access-list 5 deny 10.0.0.10', 'access-list 5 permit any', 'line vty 0 4', 'access-class 5 in', 'end']);
   assert.match(a('ssh bob@10.0.0.1'), /Connection refused/);
 }
@@ -562,5 +568,61 @@ const last = (net, dev) => net.session(dev).lines.slice(-1)[0].text;
   again.restore(net.snapshot()); again.tick(40000);
   run(again, 'A', ['ping fe80::1']);
   assert.match(last(again, 'A'), /Received = 4/);
+}
+{ // as on the real thing: unsaved work is lost, filters work, and the small print matters
+  const r = (id, ip) => ({ id, model: 'ISR4321', config: `interface g0/0/0\n ip address ${ip} 255.255.255.0\n no shutdown\nrouter ospf 1\n network 10.0.0.0 0.0.0.255 area 0` });
+  const net = createNetwork({ booted: true, devices: [r('R1', '10.0.0.1'), r('R2', '10.0.0.2')], cables: [{ type: 'cross', a: 'R1 G0/0/0', b: 'R2 G0/0/0' }], tasks: [] });
+  const show = l => { run(net, 'R1', [l]); return last(net, 'R1'); };
+  run(net, 'R1', ['enable']);
+  assert.equal(show('show running-config | include hostname'), 'hostname R1');
+  assert.match(show('show running-config | section router'), /^router ospf 1\n network/);
+  run(net, 'R1', ['conf t', 'hostname Changed', 'end', 'reload']);
+  assert.match(net.prompt('R1'), /Save\? \[yes\/no\]/);
+  run(net, 'R1', ['no', '']); net.tick(40000);
+  run(net, 'R1', ['enable']);
+  assert.equal(net.prompt('R1'), 'R1#', 'the unsaved name is gone, the saved config is back');
+  assert.match(show('show ip interface brief'), /10\.0\.0\.1/);
+  run(net, 'R1', ['conf t', 'hostname Kept', 'end', 'write memory', 'reload', '']); net.tick(40000);
+  run(net, 'R1', ['enable']);
+  assert.equal(net.prompt('R1'), 'Kept#');
+  net.tick(8000); net.tick(8000);
+  assert.match(show('show ip ospf neighbor'), /FULL/);
+  run(net, 'R1', ['conf t', 'int g0/0/0', 'ip ospf hello-interval 5', 'end']); net.tick(8000); net.tick(8000);
+  assert.doesNotMatch(show('show ip ospf neighbor'), /FULL/, 'mismatched timers never become neighbors');
+  run(net, 'R1', ['conf t', 'int g0/0/0', 'no ip ospf hello-interval 5', 'ip ospf hello-interval 10', 'ip mtu 1400', 'end']); net.tick(8000); net.tick(8000);
+  assert.match(show('show ip ospf neighbor'), /EXSTART/, 'an MTU mismatch sticks in EXSTART');
+  run(net, 'R1', ['conf t', 'ip route 172.16.0.0 255.255.0.0 10.0.0.2', 'ip route 172.16.0.0 255.255.0.0 10.0.0.9 200', 'end']);
+  assert.match(show('show ip route static'), /\[1\/0\] via 10\.0\.0\.2/);
+  assert.doesNotMatch(last(net, 'R1'), /200\/0/, 'the floating route waits');
+}
+{ // DHCP snooping, ARP inspection, and a port that recovers by itself
+  const net = createNetwork({
+    booted: true,
+    devices: [
+      { id: 'R1', model: 'ISR4321', config: 'interface g0/0/0\n ip address 10.0.0.1 255.255.255.0\n no shutdown\nip dhcp pool P\n network 10.0.0.0 255.255.255.0\n default-router 10.0.0.1' },
+      { id: 'S1', model: 'WS-C2960+24TC-L', config: 'interface fa0/1\n spanning-tree portfast\ninterface fa0/2\n spanning-tree portfast\ninterface g0/1\n spanning-tree portfast' },
+      { id: 'A', model: 'PC', dhcp: true }, { id: 'B', model: 'PC', ip: '10.0.0.50', mask: '255.255.255.0' }],
+    cables: [{ a: 'R1 G0/0/0', b: 'S1 G0/1' }, { a: 'A NIC', b: 'S1 F0/1' }, { a: 'B NIC', b: 'S1 F0/2' }], tasks: [],
+  });
+  const s1 = (...l) => run(net, 'S1', ['enable', 'conf t', ...l, 'end']);
+  const renew = () => { run(net, 'A', ['ipconfig /release', 'ipconfig /renew']); return net.device('A').ip; };
+  assert.match(renew(), /^10\.0\.0\./);
+  s1('ip dhcp snooping', 'ip dhcp snooping vlan 1');
+  assert.doesNotMatch(renew() || '', /^10\./, 'an untrusted uplink drops the server\'s offer');
+  s1('interface g0/1', 'ip dhcp snooping trust');
+  assert.match(renew(), /^10\.0\.0\./);
+  const reply = () => { run(net, 'B', ['ping 10.0.0.1']); return /Reply from 10\.0\.0\.1: bytes/.test(last(net, 'B')); };
+  assert.ok(reply());
+  s1('ip arp inspection vlan 1', 'interface g0/1', 'ip arp inspection trust');
+  assert.ok(!reply(), 'a static host on an untrusted port is dropped by ARP inspection');
+  s1('interface fa0/2', 'ip arp inspection trust');
+  assert.ok(reply());
+  s1('errdisable recovery cause psecure-violation', 'errdisable recovery interval 30', 'interface fa0/2', 'switchport mode access', 'switchport port-security mac-address 0000.0000.0001', 'switchport port-security');
+  run(net, 'B', ['ping 10.0.0.1']); net.tick(1000);
+  assert.equal(net.ifStatus('S1', 'FastEthernet0/2')[1], 'down (err-disabled)');
+  net.tick(31000); net.tick(1000);
+  assert.equal(net.ifStatus('S1', 'FastEthernet0/2')[0], 'up');
+  run(net, 'S1', ['enable', 'show running-config']);
+  assert.match(last(net, 'S1'), /ip dhcp snooping vlan 1[\s\S]*errdisable recovery interval 30[\s\S]*ip dhcp snooping trust/);
 }
 console.log('engine: all checks passed');
