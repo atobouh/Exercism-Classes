@@ -175,6 +175,11 @@ check = { address = { device = "R1", iface = "g0/0/0", ip = "192.168.10.1", mask
 | `{ portsec = { device, iface, max, violation, sticky, learned } }` | Port security is on, with whichever of those settings you list. |
 | `{ violation = { device, iface } }` | That port's security has been violated. |
 | `{ recovered = { device, iface } }` | It was violated and is up again. |
+| `{ stproot = { device, vlan } }`, `{ stpblocked = { device, iface } }` | That switch is the root; that port blocks. |
+| `{ bpduguard = { device, iface } }`, `{ errdisabled = { device, iface } }` | BPDU guard protects the port; the port has been err-disabled. |
+| `{ hsrp = { device, group, ip, priority, preempt, state, took } }` (also `vrrp`) | The group is set that way; `took` means it took over from standby. |
+| `{ sshready = { device } }`, `{ ssh = { from, to } }`, `{ sshonly = { device, acl } }` | SSH can work; someone logged in; Telnet is refused (and an access class applies). |
+| `{ address6 = { device, ip, len } }`, `{ slaac = { device } }`, `{ route6 = { device, to, proto } }`, `{ ospf6 = { device, neighbors } }` | The IPv6 equivalents. |
 | `{ wifi = { device } }` | The wireless client has joined an access point. |
 
 ## What the network does
@@ -190,6 +195,10 @@ check = { address = { device = "R1", iface = "g0/0/0", ip = "192.168.10.1", mask
 - **Hubs:** repeat every frame out of every other port. No VLANs, no spanning tree, no console.
 - **EtherChannel:** `channel-group <n> mode on|active|passive|desirable|auto`, `interface port-channel`, `interface range`, `show etherchannel summary`. Members that don't negotiate stand alone (I); mismatched settings or `on` against a protocol suspends them (s). Two switches joined by several unbundled links forward on one and block the rest. Layer 2 bundles only.
 - **Port security:** `switchport port-security` with `maximum`, `violation shutdown|restrict|protect` and sticky or fixed addresses. A shutdown violation leaves the port err-disabled until `shutdown` then `no shutdown`. `show port-security`, `… interface`, `… address`.
+- **Spanning tree:** one tree per VLAN with `priority`, `root primary|secondary`, port `cost`, PortFast, BPDU guard, root guard, `rapid-pvst`, `show spanning-tree [vlan n]`.
+- **HSRP and VRRP:** `standby` and `vrrp` with priority, preempt and (HSRP) tracking; `show standby [brief]`, `show vrrp brief`.
+- **Logins:** `username`, RSA keys, `line vty` with `login local`, `transport input`, `access-class`; `ssh` and `telnet` from PCs and IOS.
+- **IPv6:** global and link-local addresses, EUI-64, SLAAC, static routes, OSPFv3, `ping`, and the `show ipv6` commands. No DHCPv6, IPv6 access lists or OSPFv3 areas other than what a single area needs.
 - **Loopbacks:** `interface loopback 0`, with /32 addresses.
 - **OSPF:** `router ospf`, `network … area`, `router-id`, `passive-interface`, `default-information originate`, `ip ospf cost`/`priority`, `ip ospf <pid> area <n>` on an interface, `bandwidth`, `auto-cost reference-bandwidth`. Neighbors on the same subnet and area go FULL four seconds after they meet, with a DR and BDR on multi-access links; routes are shortest paths over interface costs, with OSPF's distance of 110 against static routes' 1. The router ID is chosen once, as on IOS. `show ip ospf neighbor`, `show ip ospf interface brief`, `show ip ospf`, `show ip protocols`, and `O`/`O*E2` lines in `show ip route`.
 - **DHCP:** `ip dhcp pool` (`network`, `default-router`, `dns-server`, `domain-name`), `ip dhcp excluded-address`, and relaying with `ip helper-address`. End devices switch between Static and DHCP in their settings, or with `ipconfig /renew` and `/release`; with no server they give themselves a 169.254 address, as Windows does. `show ip dhcp binding`, `show ip dhcp pool`.

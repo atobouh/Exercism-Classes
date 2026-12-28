@@ -8,7 +8,7 @@ booted = true
 [[device]]
 id = "MLS1"
 model = "WS-C3650-24PS"
-x = -380
+x = -470
 y = -140
 config = """
 ip routing
@@ -26,7 +26,7 @@ ip route 192.168.20.0 255.255.255.0 10.0.0.2
 [[device]]
 id = "MLS2"
 model = "WS-C3650-24PS"
-x = 220
+x = 290
 y = -140
 config = """
 ip routing

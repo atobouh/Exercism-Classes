@@ -25,6 +25,7 @@
       <button class="si" type="button" data-go="reading"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h6l2.5 2.5v8.5H4z"/><path d="M6.5 7.5h4M6.5 10h3"/></svg>Reading now</button>
       <button class="si" type="button" data-go="review"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.5-3.6M3 2.8v2.4h2.4"/></svg>Review<span class="n" id="dueN"></span></button>
       <button class="si" type="button" data-go="exam"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="9.5" r="4.8"/><path d="M8 9.5V7M6.3 2.6h3.4M12.4 5.2l1-1"/></svg>Exam practice</button>
+      <button class="si" type="button" data-go="progress"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V4.5M11.5 11V6.5"/></svg>Progress</button>
       <button class="si" type="button" data-go="labs"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="4.5" height="3.5" rx="1"/><rect x="9.5" y="10" width="4.5" height="3.5" rx="1"/><rect x="2" y="10" width="4.5" height="3.5" rx="1"/><path d="M4.25 6v4M6.5 11.75h3M6.5 4.25h3.25v5.75"/></svg>Labs</button>
       <span class="grp">Books</span>
       <div id="navBooks"></div>
@@ -57,6 +58,7 @@
     <section class="view settings" data-view="settings"><div class="set-in" id="setIn"></div></section>
     <section class="view labs-v" data-view="labs"><div class="lib-in" id="labsIn"></div><input type="file" id="labFile" accept=".octet-lab,.json,application/json" hidden></section>
     <section class="view review" data-view="review"><div class="card" id="card"></div></section>
+    <section class="view exam" data-view="progress"><div class="exam-in" id="progressIn"></div></section>
     <section class="view exam" data-view="exam"><div class="exam-in" id="examIn"></div></section>
     <div class="toast hide" id="toast" role="status"></div>
   </div>

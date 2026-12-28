@@ -486,6 +486,30 @@
     if (e.target.closest('[data-leave]')) { stopExam(); openExam(); }
   });
 
+  /* ---------- progress ---------- */
+  const bar = (n, of, label) => `<span class="ex-meter" title="${label}"><i style="width:${of ? n / of * 100 : 0}%"></i></span><span class="qn">${n}/${of}</span>`;
+  const openProgress = safe(async () => {
+    await refresh();
+    const [sets, hist] = await Promise.all([api('exam_sets'), api('exam_history', { limit: 8 })]);
+    const books = LIB.books.map(b => {
+      const pages = b.chapters.flatMap(c => c.pages), labs = pages.filter(p => p.lab);
+      return { b, read: pages.filter(p => p.read).length, pages: pages.length, passed: labs.filter(p => p.passed).length, labs: labs.length };
+    });
+    const sum = k => books.reduce((n, x) => n + x[k], 0);
+    const next = LIB.books.flatMap(b => b.chapters.flatMap(c => c.pages)).find(p => !p.read);
+    const row = (title, n, of, label) => `<div class="ex-dom"><span class="ti">${esc(title)}</span><span class="wt"></span>${bar(n, of, label)}</div>`;
+    const block = (title, rows) => `<section class="ex-book"><h2>${esc(title)}</h2><div class="ex-doms">${rows}</div></section>`;
+    $('#progressIn').innerHTML = `<div class="lib-head"><h1>Progress</h1>
+        <p>${sum('read')} of ${sum('pages')} pages read, ${sum('passed')} of ${sum('labs')} labs passed${LIB.due ? `, ${plural(LIB.due, 'card')} due for review` : ''}${sets.weak ? `, ${plural(sets.weak, 'weak spot')}` : ''}.</p></div>
+      ${next ? `<div class="ex-go"><button class="btn pri" type="button" data-open="${esc(next.id)}">Continue: ${esc(next.title)}</button></div>` : ''}
+      ${block('Pages read', books.map(x => row(x.b.title, x.read, x.pages, 'pages read')).join(''))}
+      ${block('Labs passed', books.filter(x => x.labs).map(x => row(x.b.title, x.passed, x.labs, 'labs passed')).join(''))}
+      ${sets.mocks.map(m => block(`${m.exam}: questions you have right`, m.domains.map(d => row(d.title, d.right, d.questions, 'right last time')).join(''))).join('')}
+      ${hist.attempts.length ? `<section class="ex-past"><h2>Recent sittings</h2><ol>${hist.attempts.map(a => `<li><span class="mark${markClass(a.score, sets.pass)}">${a.score}%</span><span class="t">${esc(a.title)}</span><span class="w">${a.correct}/${a.asked}</span><span class="w">${esc(when(a.finished))}</span></li>`).join('')}</ol></section>` : ''}`;
+    show('progress');
+    where('Progress');
+  });
+
   /* ---------- collections ---------- */
   const openCollection = safe(async id => {
     const c = await api('collection', { id });
@@ -736,6 +760,7 @@
       if (v === 'library') { await refresh(); renderLibrary(); }
       else if (v === 'review') openReview();
       else if (v === 'exam') { stopExam(); openExam(); }
+      else if (v === 'progress') openProgress();
       else if (v === 'settings') openSettings();
       else if (v === 'labs') openLabs();
       else if (v === 'reading') { const r = LIB.ribbon || (allPages()[0] && { page: allPages()[0].id }); if (r) openPage(r.page, r.block); }

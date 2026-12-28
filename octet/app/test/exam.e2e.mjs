@@ -32,15 +32,15 @@ try {
 
   // The sets: every book, and every chapter that has something to ask.
   await page.click('[data-go="exam"]');
-  await page.locator('.ex-book').first().waitFor();
-  assert.equal(await page.locator('.ex-book:not(.ex-mock)').count(), 5, 'one section per book');
-  assert.equal(await page.locator('.ex-mock').count(), 2, 'a mock for each version of the exam');
-  assert.equal(await page.locator('.ex-mock').first().locator('.ex-dom').count(), 5, 'the newest first, with its five domains');
-  const rows = page.locator('.ex-book:not(.ex-mock)').first().locator('.ex-row');
+  await page.locator('#examIn .ex-book').first().waitFor();
+  assert.equal(await page.locator('#examIn .ex-book:not(.ex-mock)').count(), 5, 'one section per book');
+  assert.equal(await page.locator('#examIn .ex-mock').count(), 2, 'a mock for each version of the exam');
+  assert.equal(await page.locator('#examIn .ex-mock').first().locator('.ex-dom').count(), 5, 'the newest first, with its five domains');
+  const rows = page.locator('#examIn .ex-book:not(.ex-mock)').first().locator('.ex-row');
   assert.ok(await rows.count() > 10, 'the whole book, then its chapters');
   assert.match(await rows.first().innerText(), /The whole book/);
   assert.match(await rows.nth(1).innerText(), /question/, 'a chapter says how much it can ask');
-  assert.equal(await page.locator('.ex-past').count(), 0, 'nothing sat yet, so no history');
+  assert.equal(await page.locator('#examIn .ex-past').count(), 0, 'nothing sat yet, so no history');
 
   // A shorter sitting, so the test is quick: the clock follows the count.
   await page.click('.ex-seg button[data-count="10"]');
@@ -92,26 +92,34 @@ try {
   await page.click('[data-leave]');
   await page.click('[data-mock="50"]');
   await page.locator('[data-mock="50"][aria-pressed="true"]').waitFor();
-  await page.locator('.ex-mock [data-sit]').first().click();
+  await page.locator('#examIn .ex-mock [data-sit]').first().click();
   await page.locator('.ex-sit').waitFor();
   assert.match(await page.locator('.ex-top').innerText(), /Mock exam, CCNA 200-301 v2\.0 · question 1 of 50/);
   assert.match(await page.locator('#exClock').innerText(), /^(60:00|59:5\d)$/);
   for (let n = 1; n <= 50; n++) await page.click('.ex-acts [data-step="1"]');
   await page.locator('.ex-score').waitFor();
-  assert.equal(await page.locator('.ex-dom').count(), 5, 'the score is broken down by domain');
+  assert.equal(await page.locator('#examIn .ex-dom').count(), 5, 'the score is broken down by domain');
 
   // It was kept: the chapter now carries a mark, and the sitting is listed.
   await page.click('[data-go="exam"]');
-  await page.locator('.ex-past').waitFor();
+  await page.locator('#examIn .ex-past').waitFor();
   assert.match(await page.locator('.ex-row[data-sit="itn/5"] .mark').innerText(), /^\d+%$/);
-  assert.match(await page.locator('.ex-past li').nth(1).innerText(), /\d+%.*5 .*\/10.*today/s);
+  assert.match(await page.locator('#examIn .ex-past li').nth(1).innerText(), /\d+%.*5 .*\/10.*today/s);
+
+  // Progress gathers what has been read, passed and sat.
+  await page.click('[data-go="progress"]');
+  await page.locator('#progressIn .ex-book').first().waitFor();
+  assert.match(await page.locator('#progressIn .lib-head p').innerText(), /0 of \d+ pages read, 0 of \d+ labs passed/);
+  assert.equal(await page.locator('#progressIn .ex-past li').count(), 2);
+  await page.click('[data-go="exam"]');
+  await page.locator('#examIn .ex-book').first().waitFor();
 
   // Stopping a sitting abandons it rather than pausing it.
   await page.click('.ex-row[data-sit="itn/5"]');
   await page.locator('.ex-sit').waitFor();
   await page.click('[data-leave]');
-  await page.locator('.ex-book').first().waitFor();
-  assert.equal(await page.locator('.ex-past li').count(), 2, 'a stopped sitting is not recorded');
+  await page.locator('#examIn .ex-book').first().waitFor();
+  assert.equal(await page.locator('#examIn .ex-past li').count(), 2, 'a stopped sitting is not recorded');
 
   // A sitting feeds the rest of Octet: every question becomes a review card
   // (none due yet, since a wrong one comes back in ten minutes), and each
