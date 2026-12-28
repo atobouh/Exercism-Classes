@@ -401,6 +401,28 @@ export const SOLUTIONS = {
     net.exec('PC-A', 'ping 192.168.20.10');
   },
 
+  'itn-12-two-networks-in-ipv6'(net) {
+    console_(net, 'PC-A', 'R1');
+    ios(net, 'R1', 'configure terminal', 'ipv6 unicast-routing', 'interface g0/0/0', 'ipv6 address 2001:db8:1::1/64', 'no shutdown', 'exit', 'interface g0/0/1', 'ipv6 address 2001:db8:2::1/64', 'no shutdown', 'end');
+    settle(net);
+    net.exec('PC-A', 'ping 2001:db8:2::50');
+  },
+
+  'field-08-ipv6-static-routes'(net) {
+    console_(net, 'PC-A', 'R1');
+    ios(net, 'R1', 'configure terminal', 'ipv6 route 2001:db8:2::/64 2001:db8:12::2', 'end');
+    ios(net, 'R2', 'configure terminal', 'ipv6 route 2001:db8:1::/64 2001:db8:12::1', 'end');
+    settle(net);
+    net.exec('PC-A', 'ping 2001:db8:2::10');
+  },
+
+  'ensa-02-ospfv3'(net) {
+    console_(net, 'PC-A', 'R1');
+    for (const [r, id] of [['R1', '1.1.1.1'], ['R2', '2.2.2.2']]) ios(net, r, 'configure terminal', 'ipv6 router ospf 1', `router-id ${id}`, 'exit', 'interface g0/0/0', 'ipv6 ospf 1 area 0', 'exit', 'interface g0/0/1', 'ipv6 ospf 1 area 0', 'end');
+    settle(net);
+    net.exec('PC-A', 'ping 2001:db8:2::10');
+  },
+
   'srwe-03-router-on-a-stick'(net) {
     net.exec('PC-ENG', 'ping 192.168.10.10'); // it fails; that is the point
     console_(net, 'LAPTOP', 'R1');

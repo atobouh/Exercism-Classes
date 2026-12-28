@@ -1,0 +1,76 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "itn-12-two-networks-in-ipv6"
+title = "Two networks in IPv6"
+summary = "Address a router, turn on IPv6 routing, and watch a PC configure itself."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4321"
+x = -80
+y = -320
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -380
+y = -60
+config = """
+interface fa0/1
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -440
+y = 200
+
+[[device]]
+id = "SERVER"
+model = "Server"
+x = 260
+y = 100
+ipv6 = "2001:db8:2::50/64"
+gateway6 = "2001:db8:2::1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/0"
+b = "S1 G0/1"
+
+[[cable]]
+type = "straight"
+a = "PC-A NIC"
+b = "S1 F0/1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/1"
+b = "SERVER NIC"
+
+[[task]]
+text = "PC-A has only a link-local address: `ipconfig` shows one starting `fe80::`. Console into R1."
+hint = "PC-A COM1 to R1 CONSOLE."
+check = { console = "R1" }
+
+[[task]]
+text = "Give `G0/0/0` the address `2001:db8:1::1/64` and bring it up."
+hint = "`interface g0/0/0`, `ipv6 address 2001:db8:1::1/64`, `no shutdown`."
+check = { address6 = { device = "R1", ip = "2001:db8:1::1", len = 64 } }
+
+[[task]]
+text = "Give `G0/0/1` the address `2001:db8:2::1/64` and bring it up."
+hint = "Same commands on the second interface."
+check = { address6 = { device = "R1", ip = "2001:db8:2::1", len = 64 } }
+
+[[task]]
+text = "PC-A still has no global address. One global command makes R1 route IPv6 and advertise its prefix, and the PC builds its own address from it."
+hint = "`ipv6 unicast-routing`. Then run `ipconfig` on PC-A again."
+check = { slaac = { device = "PC-A" } }
+
+[[task]]
+text = "From PC-A, `ping 2001:db8:2::50`."
+hint = "PC-A uses the router's link-local address as its gateway."
+check = { pinged = { from = "PC-A", to = "2001:db8:2::50" } }

@@ -1,0 +1,87 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "ensa-02-ospfv3"
+title = "OSPF for IPv6"
+summary = "The same two networks, with OSPFv3 finding the routes."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4321"
+x = -340
+y = -260
+config = """
+ipv6 unicast-routing
+interface g0/0/0
+ ipv6 address 2001:db8:1::1/64
+ no shutdown
+interface g0/0/1
+ ipv6 address 2001:db8:12::1/64
+ no shutdown
+"""
+
+[[device]]
+id = "R2"
+model = "ISR4321"
+x = 260
+y = -260
+config = """
+ipv6 unicast-routing
+interface g0/0/0
+ ipv6 address 2001:db8:2::1/64
+ no shutdown
+interface g0/0/1
+ ipv6 address 2001:db8:12::2/64
+ no shutdown
+"""
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -360
+y = 120
+ipv6 = "2001:db8:1::10/64"
+gateway6 = "2001:db8:1::1"
+
+[[device]]
+id = "PC-B"
+model = "PC"
+x = 280
+y = 120
+ipv6 = "2001:db8:2::10/64"
+gateway6 = "2001:db8:2::1"
+
+[[cable]]
+type = "straight"
+a = "PC-A NIC"
+b = "R1 G0/0/0"
+
+[[cable]]
+type = "straight"
+a = "PC-B NIC"
+b = "R2 G0/0/0"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/1"
+b = "R2 G0/0/1"
+
+[[task]]
+text = "Console into R1. There are no IPv4 addresses here, so OSPFv3 cannot choose a router ID by itself."
+hint = "PC-A COM1 to R1 CONSOLE."
+check = { console = "R1" }
+
+[[task]]
+text = "On both routers, start OSPFv3 process 1 with router IDs `1.1.1.1` and `2.2.2.2`, and enable it in **area 0** on both interfaces."
+hint = "`ipv6 router ospf 1`, `router-id 1.1.1.1`, then on each interface `ipv6 ospf 1 area 0`."
+check = { ospf6 = { device = "R1", neighbors = 1 } }
+
+[[task]]
+text = "R1 learns the far LAN. Check `show ipv6 route` for an `O` line."
+hint = "`show ipv6 ospf neighbor` should show FULL first."
+check = { route6 = { device = "R1", to = "2001:db8:2::10", proto = "ospf" } }
+
+[[task]]
+text = "From PC-A, `ping 2001:db8:2::10`."
+hint = "R2 needs OSPFv3 on its LAN too."
+check = { pinged = { from = "PC-A", to = "2001:db8:2::10" } }

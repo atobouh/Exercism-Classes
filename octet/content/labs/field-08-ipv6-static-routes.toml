@@ -1,0 +1,87 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "field-08-ipv6-static-routes"
+title = "IPv6 static routes"
+summary = "Two routers that know only their own networks. Teach each one the other."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4321"
+x = -340
+y = -260
+config = """
+ipv6 unicast-routing
+interface g0/0/0
+ ipv6 address 2001:db8:1::1/64
+ no shutdown
+interface g0/0/1
+ ipv6 address 2001:db8:12::1/64
+ no shutdown
+"""
+
+[[device]]
+id = "R2"
+model = "ISR4321"
+x = 260
+y = -260
+config = """
+ipv6 unicast-routing
+interface g0/0/0
+ ipv6 address 2001:db8:2::1/64
+ no shutdown
+interface g0/0/1
+ ipv6 address 2001:db8:12::2/64
+ no shutdown
+"""
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -360
+y = 120
+ipv6 = "2001:db8:1::10/64"
+gateway6 = "2001:db8:1::1"
+
+[[device]]
+id = "PC-B"
+model = "PC"
+x = 280
+y = 120
+ipv6 = "2001:db8:2::10/64"
+gateway6 = "2001:db8:2::1"
+
+[[cable]]
+type = "straight"
+a = "PC-A NIC"
+b = "R1 G0/0/0"
+
+[[cable]]
+type = "straight"
+a = "PC-B NIC"
+b = "R2 G0/0/0"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/1"
+b = "R2 G0/0/1"
+
+[[task]]
+text = "From PC-A, `ping 2001:db8:2::10`. It fails: R1 has no route there. Then console into R1."
+hint = "Run `show ipv6 route` on R1 once you have a console."
+check = { console = "R1" }
+
+[[task]]
+text = "On R1, add a route to `2001:db8:2::/64` through R2."
+hint = "`ipv6 route 2001:db8:2::/64 2001:db8:12::2`."
+check = { route6 = { device = "R1", to = "2001:db8:2::10", proto = "static" } }
+
+[[task]]
+text = "R2 needs the way back."
+hint = "`ipv6 route 2001:db8:1::/64 2001:db8:12::1`."
+check = { route6 = { device = "R2", to = "2001:db8:1::10", proto = "static" } }
+
+[[task]]
+text = "Ping again from PC-A."
+hint = "Both directions need a route."
+check = { pinged = { from = "PC-A", to = "2001:db8:2::10" } }

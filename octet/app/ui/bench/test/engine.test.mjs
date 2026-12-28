@@ -1,5 +1,6 @@
 // Runs the engine with no page: `node app/ui/bench/test/engine.test.mjs`
 import { createNetwork } from '../engine.js';
+import { parse6, show6, eui64 } from '../ipv6.js';
 import assert from 'node:assert/strict';
 
 const office = {
@@ -538,5 +539,28 @@ const last = (net, dev) => net.session(dev).lines.slice(-1)[0].text;
   assert.ok(!net.session('A').lines.some(l => l.text.includes('Pa55word')), 'the password is not echoed');
   run(net, 'R1', ['conf t', 'access-list 5 deny 10.0.0.10', 'access-list 5 permit any', 'line vty 0 4', 'access-class 5 in', 'end']);
   assert.match(a('ssh bob@10.0.0.1'), /Connection refused/);
+}
+{ // IPv6: address forms, SLAAC, EUI-64, a ping, and a saved bench
+  assert.equal(show6(parse6('2001:0DB8:0000:0000:0000:0000:0000:0001')), '2001:db8::1');
+  assert.equal(parse6('2001::db8::1'), null);
+  assert.equal(eui64('2001:db8::', 'fc99.4775.cee0'), '2001:db8::fe99:47ff:fe75:cee0');
+  const net = createNetwork({
+    booted: true,
+    devices: [{ id: 'R1', model: 'ISR4321', config: 'ipv6 unicast-routing\ninterface g0/0/0\n ipv6 address 2001:db8:1::/64 eui-64\n ipv6 address fe80::1 link-local\n no shutdown' }, { id: 'A', model: 'PC' }],
+    cables: [{ a: 'A NIC', b: 'R1 G0/0/0' }], tasks: [{ text: 's', check: { slaac: { device: 'A' } } }],
+  });
+  assert.equal(net.tasks()[0].done, true);
+  run(net, 'R1', ['enable', 'show ipv6 interface brief']);
+  assert.match(last(net, 'R1'), /FE80::1\n\s+2001:DB8:1:0:/);
+  run(net, 'A', ['ipconfig']);
+  assert.match(last(net, 'A'), /IPv6 Address[ .]+: 2001:db8:1:0:[\s\S]*fe80::1/);
+  run(net, 'A', ['ping fe80::1']);
+  assert.match(last(net, 'A'), /Received = 4/);
+  run(net, 'R1', ['show running-config']);
+  assert.match(last(net, 'R1'), /ipv6 address 2001:DB8:1::\/64 eui-64/);
+  const again = createNetwork(net.lab, { booted: true });
+  again.restore(net.snapshot()); again.tick(40000);
+  run(again, 'A', ['ping fe80::1']);
+  assert.match(last(again, 'A'), /Received = 4/);
 }
 console.log('engine: all checks passed');
