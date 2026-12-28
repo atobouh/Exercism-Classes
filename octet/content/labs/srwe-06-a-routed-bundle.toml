@@ -1,0 +1,100 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "srwe-06-a-routed-bundle"
+title = "A routed bundle"
+summary = "Two Layer 3 switches, two links, one routed port-channel between them."
+booted = true
+
+[[device]]
+id = "MLS1"
+model = "WS-C3650-24PS"
+x = -380
+y = -140
+config = """
+ip routing
+vlan 10
+interface g1/0/3
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+interface vlan 10
+ ip address 192.168.10.1 255.255.255.0
+ no shutdown
+ip route 192.168.20.0 255.255.255.0 10.0.0.2
+"""
+
+[[device]]
+id = "MLS2"
+model = "WS-C3650-24PS"
+x = 220
+y = -140
+config = """
+ip routing
+vlan 20
+interface g1/0/3
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+interface vlan 20
+ ip address 192.168.20.1 255.255.255.0
+ no shutdown
+ip route 192.168.10.0 255.255.255.0 10.0.0.1
+"""
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -360
+y = 200
+ip = "192.168.10.10"
+mask = "255.255.255.0"
+gateway = "192.168.10.1"
+
+[[device]]
+id = "PC-B"
+model = "PC"
+x = 260
+y = 200
+ip = "192.168.20.10"
+mask = "255.255.255.0"
+gateway = "192.168.20.1"
+
+[[cable]]
+type = "straight"
+a = "PC-A NIC"
+b = "MLS1 G1/0/3"
+
+[[cable]]
+type = "straight"
+a = "PC-B NIC"
+b = "MLS2 G1/0/3"
+
+[[cable]]
+type = "cross"
+a = "MLS1 G1/0/1"
+b = "MLS2 G1/0/1"
+
+[[cable]]
+type = "cross"
+a = "MLS1 G1/0/2"
+b = "MLS2 G1/0/2"
+
+[[task]]
+text = "Console into MLS1. Its routes to the other office point at `10.0.0.2`, but no interface has an address on that network yet."
+hint = "PC-A COM1 to MLS1 CONSOLE."
+check = { console = "MLS1" }
+
+[[task]]
+text = "On **both** switches, make `G1/0/1` and `G1/0/2` routed ports and bundle them into channel group 1 with LACP active."
+hint = "`interface range g1/0/1 - 2`, `no switchport`, `channel-group 1 mode active`."
+check = { etherchannel = { device = "MLS2", group = 1, ports = 2, proto = "lacp" } }
+
+[[task]]
+text = "Address `port-channel 1`: `10.0.0.1/30` on MLS1 and `10.0.0.2/30` on MLS2."
+hint = "`interface port-channel 1`, then `ip address \u2026`. The address goes on the port-channel, never on a member."
+check = { address = { device = "MLS2", iface = "port-channel1", ip = "10.0.0.2", mask = "255.255.255.252", up = true } }
+
+[[task]]
+text = "From PC-A, `ping 192.168.20.10`."
+hint = "`show etherchannel summary` should read `Po1(RU)` on both."
+check = { pinged = { from = "PC-A", to = "192.168.20.10" } }

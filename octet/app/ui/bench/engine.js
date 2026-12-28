@@ -255,8 +255,8 @@ export function createNetwork(lab, opts = {}) {
   /* ---------- EtherChannel, and the loops it avoids ---------- */
   const LACP = ['active', 'passive'], PAGP = ['desirable', 'auto'];
   const negotiates = (a, b) => (a === 'on' && b === 'on') || (LACP.includes(a) && LACP.includes(b) && (a === 'active' || b === 'active')) || (PAGP.includes(a) && PAGP.includes(b) && (a === 'desirable' || b === 'desirable'));
-  const SHARED = ['mode', 'vlan', 'native', 'allowed']; // a member must match its port-channel in these
-  const sameAs = (f, po) => !po || (f.mode === po.mode && (f.mode === 'trunk' ? f.native === po.native && String(f.allowed) === String(po.allowed) : f.vlan === po.vlan));
+  const SHARED = ['mode', 'vlan', 'native', 'allowed', 'routed']; // a member must match its port-channel in these
+  const sameAs = (f, po) => !po || (!f.routed === !po.routed && (f.routed || f.mode === po.mode) && (f.routed || (f.mode === 'trunk' ? f.native === po.native && String(f.allowed) === String(po.allowed) : f.vlan === po.vlan)));
   const pindex = (d, n) => d.m.ports.findIndex(p => p.iface === n);
   // Which members are bundled (P), on their own (I), suspended (s) or down (D);
   // and, between two switches with more than one link, which ones spanning tree blocks.
@@ -268,7 +268,7 @@ export function createNetwork(lab, opts = {}) {
       if (!c.a || !c.b || isCon(c)) continue;
       const a = D(c.a.dev), b = D(c.b.dev); if (a.kind !== 'switch' || b.kind !== 'switch' || a === b) continue;
       const na = portOf(c.a).iface, nb = portOf(c.b).iface, fa = a.ifs[na], fb = b.ifs[nb];
-      if (!fa || !fb || !fa._phys || fa.routed || fb.routed) continue;
+      if (!fa || !fb || !fa._phys || (fa.routed || fb.routed) && !(fa.chan || fb.chan)) continue;
       const l = { a, na, fa, b, nb, fb };
       links.push(a.id < b.id ? l : { a: b, na: nb, fa: fb, b: a, nb: na, fb: fa });
     }
@@ -406,7 +406,7 @@ export function createNetwork(lab, opts = {}) {
         if (d.kind === 'ap' && d.ip && !ends.some(x => x.dev === dId)) ends.push({ dev: dId, n: nicOf(d), e });
         const k = dId + '|' + n + '|' + vlan + '|' + tagged; if (!seen.has(k)) { seen.add(k); q.push({ dId, n, v: vlan, tagged, hub: true, e, from: e >= 0 ? edges[e].a.dev : null }); } return;
       }
-      if (d.kind === 'switch' && f.routed) { if (!tagged && f.ip) ends.push({ dev: dId, n, e }); return; }
+      if (d.kind === 'switch' && f.routed) { const l3 = f.bundle ? 'Port-channel' + f.chan : n; if (!tagged && d.ifs[l3].ip) ends.push({ dev: dId, n: l3, e }); return; }
       if (d.kind === 'switch') {
         if (f.psec && f.psec.on && !admit(d, n, f, macOf(start, ifname))) return;
         const v = f.mode === 'access' ? (tagged ? null : f.vlan) : tagged ? vlan : f.native;
@@ -433,6 +433,9 @@ export function createNetwork(lab, opts = {}) {
     if (start.kind === 'switch' && f0 && f0.svi) {
       const v = +ifname.slice(4);
       for (const [n, f] of Object.entries(start.ifs)) if (!f.svi && ((f.mode === 'trunk' && allows(f, v)) || (f.mode !== 'trunk' && f.vlan === v))) leave(devId, n, v, f.mode === 'trunk' && v !== f.native, -1);
+    } else if (f0 && f0.po && f0.routed) {
+      const lead = Object.keys(start.ifs).find(n => start.ifs[n].chan === +ifname.slice(12) && start.ifs[n].flag === 'P' && !start.ifs[n].idle);
+      if (lead) leave(devId, lead, 1, false, -1);
     } else if (f0 && f0.sub) leave(devId, f0.parent, f0.encap, !f0.nativeTag, -1);
     else leave(devId, ifname, 1, false, -1);
     while (q.length) {
@@ -1322,7 +1325,7 @@ export function createNetwork(lab, opts = {}) {
   const protoOf = m => LACP.includes(m) ? 'LACP' : PAGP.includes(m) ? 'PAgP' : '-';
   cmd('if', 'channel-group <num> mode <word>', (d, s, a) => {
     const f = ifc(d, s), g = +a[0], mode = a[1].toLowerCase(), name = 'Port-channel' + g;
-    if (f.po || f.svi || f.routed || !MODES.includes(mode) || g < 1 || g > 48) return err("% Invalid input detected at '^' marker.");
+    if (f.po || f.svi || !MODES.includes(mode) || g < 1 || g > 48) return err("% Invalid input detected at '^' marker.");
     if (Object.values(d.ifs).some(x => x !== f && x.chan === g && protoOf(x.chanMode) !== protoOf(mode))) return err(`Command rejected (the channel protocol of group ${g} is already set differently).`);
     f.chan = g; f.chanMode = mode;
     if (!d.ifs[name]) { d.ifs[name] = iface({ po: true, mac: mac('0019e8') }); for (const k of SHARED) d.ifs[name][k] = f[k]; say(d, `Creating a port-channel interface Port-channel ${g}`); }
@@ -1601,7 +1604,7 @@ export function createNetwork(lab, opts = {}) {
     let o = `interface ${n}\n`;
     if (f.desc) o += ` description ${f.desc}\n`;
     if (f.sub && f.encap) o += ` encapsulation dot1Q ${f.encap}${f.nativeTag ? ' native' : ''}\n`;
-    if (f.routed) o += ' no switchport\n';
+    if (f.routed) { o += ' no switchport\n'; if (f.chan) o += ` channel-group ${f.chan} mode ${f.chanMode}\n`; }
     else if (d.kind === 'switch' && !f.svi) { if (f.mode === 'trunk') { if (f.native !== 1) o += ` switchport trunk native vlan ${f.native}\n`; if (f.allowed) o += ` switchport trunk allowed vlan ${vlanText(f.allowed)}\n`; o += ' switchport mode trunk\n'; } else { if (f.vlan !== 1) o += ` switchport access vlan ${f.vlan}\n`; if (f.vlan !== 1 || f.portfast || f.modeSet) o += ' switchport mode access\n'; } if (f.psec) { const p = f.psec; if (p.max !== 1) o += ` switchport port-security maximum ${p.max}\n`; if (p.violation !== 'shutdown') o += ` switchport port-security violation ${p.violation}\n`; if (p.sticky) o += ' switchport port-security mac-address sticky\n'; for (const m of p.macs) if (m.type !== 'SecureDynamic') o += ` switchport port-security mac-address ${m.type === 'SecureSticky' ? 'sticky ' : ''}${m.mac}\n`; if (p.on) o += ' switchport port-security\n'; } if (f.chan) o += ` channel-group ${f.chan} mode ${f.chanMode}\n`; if (f.portfast) o += ' spanning-tree portfast\n'; if (f.bpduguard) o += ' spanning-tree bpduguard enable\n'; if (f.guard) o += ` spanning-tree guard ${f.guard}\n`; if (f.stpCost) o += ` spanning-tree cost ${f.stpCost}\n`; }
     o += f.ip ? ` ip address ${f.ip} ${f.mask}\n` : (d.kind === 'router' || f.svi || f.routed ? ' no ip address\n' : '');
     if (f.helper) o += ` ip helper-address ${f.helper}\n`;
@@ -1644,9 +1647,9 @@ export function createNetwork(lab, opts = {}) {
     const nums = [...new Set([...Object.values(d.ifs).filter(f => f.chan).map(f => f.chan), ...Object.keys(d.ifs).filter(n => n.startsWith('Port-channel')).map(n => +n.slice(12))])].sort((a, b) => a - b);
     const rows = nums.map(g => {
       const m = Object.entries(d.ifs).filter(([, f]) => f.chan === g).sort((a, b) => natural(a[0], b[0])), po = d.ifs['Port-channel' + g];
-      return `${String(g).padEnd(7)}${`Po${g}(S${po && po.proto ? 'U' : 'D'})`.padEnd(14)}${(m.length ? protoOf(m[0][1].chanMode) : '-').padEnd(12)}${m.map(([n, f]) => `${short(n)}(${f.flag || 'D'})`).join(' ')}`;
+      return `${String(g).padEnd(7)}${`Po${g}(${po && po.routed ? 'R' : 'S'}${po && po.proto ? 'U' : 'D'})`.padEnd(14)}${(m.length ? protoOf(m[0][1].chanMode) : '-').padEnd(12)}${m.map(([n, f]) => `${short(n)}(${f.flag || 'D'})`).join(' ')}`;
     });
-    return `Flags:  D - down        P - bundled in port-channel\n        I - stand-alone s - suspended\n        S - Layer2      U - in use\n\nNumber of channel-groups in use: ${nums.length}\n\nGroup  Port-channel  Protocol    Ports\n------+-------------+-----------+-----------------------------------------------\n${rows.join('\n')}`;
+    return `Flags:  D - down        P - bundled in port-channel\n        I - stand-alone s - suspended\n        S - Layer2      R - Layer3      U - in use\n\nNumber of channel-groups in use: ${nums.length}\n\nGroup  Port-channel  Protocol    Ports\n------+-------------+-----------+-----------------------------------------------\n${rows.join('\n')}`;
   }
   const secure = d => Object.entries(d.ifs).filter(([, f]) => f.psec && f.psec.on).sort((a, b) => natural(a[0], b[0]));
   const cap = t => t[0].toUpperCase() + t.slice(1);

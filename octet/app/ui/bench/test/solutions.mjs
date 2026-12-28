@@ -394,6 +394,13 @@ export const SOLUTIONS = {
     net.exec('GUEST', 'ping 192.168.2.1');
   },
 
+  'srwe-06-a-routed-bundle'(net) {
+    console_(net, 'PC-A', 'MLS1');
+    for (const [sw, ip] of [['MLS1', '10.0.0.1'], ['MLS2', '10.0.0.2']]) ios(net, sw, 'configure terminal', 'interface range g1/0/1 - 2', 'no switchport', 'channel-group 1 mode active', 'exit', 'interface port-channel 1', `ip address ${ip} 255.255.255.252`, 'no shutdown', 'end');
+    settle(net);
+    net.exec('PC-A', 'ping 192.168.20.10');
+  },
+
   'srwe-03-router-on-a-stick'(net) {
     net.exec('PC-ENG', 'ping 192.168.10.10'); // it fails; that is the point
     console_(net, 'LAPTOP', 'R1');
