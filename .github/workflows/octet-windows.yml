@@ -37,6 +37,16 @@ jobs:
         working-directory: octet/app/ui/bench
         run: node test/engine.test.mjs
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Test the Network Programming book's programs
+        working-directory: octet
+        run: |
+          pip install netmiko
+          python -B content/code/netprog/test_netprog.py
+
       - name: Build the installers
         working-directory: octet/app/src-tauri
         run: tauri build

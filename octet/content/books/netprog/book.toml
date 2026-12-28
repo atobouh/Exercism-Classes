@@ -3,7 +3,7 @@ title = "Network Programming"
 short = "Code"
 cloth = "moss"
 pattern = "traces"
-about = "Write the programs that use the network: sockets, TCP and UDP, your own message format, reliable delivery and a chat server. In Python, on your own computer."
+about = "Write the programs that use the network: sockets, TCP and UDP, reliable delivery, a chat server, REST APIs, router automation over SSH, TLS, packet headers and IPv6. In Python, on your own computer."
 
 [[chapter]]
 number = 1
@@ -28,3 +28,23 @@ title = "Making delivery reliable"
 [[chapter]]
 number = 6
 title = "Many clients, and checking ports"
+
+[[chapter]]
+number = 7
+title = "HTTP and REST APIs"
+
+[[chapter]]
+number = 8
+title = "Automating a router over SSH"
+
+[[chapter]]
+number = 9
+title = "Encrypting with TLS"
+
+[[chapter]]
+number = 10
+title = "Packets by hand"
+
+[[chapter]]
+number = 11
+title = "IPv6"
