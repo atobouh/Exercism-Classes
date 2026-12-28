@@ -47,6 +47,12 @@ jobs:
           pip install netmiko
           python -B content/code/netprog/test_netprog.py
 
+      - name: Check the simulator's output against real-IOS parsers
+        working-directory: octet
+        run: |
+          pip install ntc_templates
+          python -B app/ui/bench/test/fidelity.py
+
       - name: Build the installers
         working-directory: octet/app/src-tauri
         run: tauri build

@@ -593,7 +593,7 @@ export function createNetwork(lab, opts = {}) {
     if (back.ok) pinged.add(d.id + '>' + dst);
     return { ok: back.ok, why: back.ok ? '' : back.why, at: back.at, n: back.n, deny: back.deny, reply: true };
   }
-  function flash(marks) { const until = clock + 600; for (const [dId, n] of marks) { const f = D(dId).ifs[n]; if (f) f.act = until; } }
+  function flash(marks) { const until = clock + 600; for (const [dId, n] of marks) { const f = D(dId).ifs[n]; if (f) { f.act = until; f.pkts = (f.pkts || 0) + 1; } } }
   // Run `fn` and put every table back as it was: for "would this work?" and the simulation.
   function sandbox(fn) {
     const keep = devs.map(x => JSON.stringify({ arp: x.arp, macs: x.macs, nat: x.nat || null, acls: x.acls || null, dhcp: x.dhcp || null, act: Object.values(x.ifs).map(f => f.act), sec: Object.values(x.ifs).map(f => [!!f.errd, f.proto, f.psec || null]) }));
@@ -1347,7 +1347,7 @@ export function createNetwork(lab, opts = {}) {
   cmd('user priv', 'ping ipv6 <v6>', (d, s, a) => ios6(d, a[0]));
   io = createIOS({ devs, D, cmd, err, iface, natural, short, peerOf, isOn, ipn, netOf, maskLen, isIp, route, ospfIfs, ospfRid, ifStatus,
     showRoute: d => showRoute(d), showMac: d => showMac(d), showVlan: d => showVlan(d),
-    showIpInterface: (d, n) => { const f = d.ifs[n], [st, pr] = ifStatus(d, n); return `${n} is ${st}, line protocol is ${pr}\n  Internet address is ${f.ip ? f.ip + '/' + maskLen(f.mask) : 'not set'}${f.ip ? `\n  Outgoing access list is ${f.aclOut || 'not set'}\n  Inbound  access list is ${f.aclIn || 'not set'}` : ''}`; },
+    showIpInterface: (d, n) => showIpInterface(d, n),
     showInterface: (d, n) => showInt(d, sess(d), [n]),
     reaches: (d, ip) => sandbox(() => deliver(d, { src: null, dst: ip, proto: 'udp', dport: 123 }).ok),
     trace: (d, dst) => sandbox(() => { const hops = []; let cur = d; for (let i = 0; i < 16 && cur; i++) { if (mine(cur, dst)) break; const r = route(cur, dst), o = r && owner(r.nh); if (!o || !deliver(cur, { src: null, dst: r.nh, proto: 'udp' }).ok) { hops.push(''); break; } hops.push(r.nh); if (r.nh === dst) break; cur = o.dev; } return hops; }) });
@@ -1475,7 +1475,7 @@ export function createNetwork(lab, opts = {}) {
   cmd('line', 'access-class <word> <word>', () => {});
   cmd(EXEC, 'show access-lists', showAcls);
   cmd(EXEC, 'show ip access-lists', showAcls);
-  cmd(EXEC, 'show ip interface <if>', (d, s, a) => { const f = d.ifs[a[0]], [st, pr] = ifStatus(d, a[0]); return `${a[0]} is ${st}, line protocol is ${pr}\n  Internet address is ${f.ip ? f.ip + '/' + maskLen(f.mask) : 'not set'}\n  Broadcast address is 255.255.255.255\n${f.helper ? `  Helper address is ${f.helper}\n` : '  Helper address is not set\n'}  Outgoing Common access list is not set\n  Outgoing access list is ${f.aclOut || 'not set'}\n  Inbound Common access list is not set\n  Inbound  access list is ${f.aclIn || 'not set'}${f.nat ? `\n  IP NAT is enabled, ${f.nat}` : ''}`; });
+  cmd(EXEC, 'show ip interface <if>', (d, s, a) => showIpInterface(d, a[0]));
 
   /* ---------- NAT commands ---------- */
   cmd('if', 'ip nat inside', (d, s) => { ifc(d, s).nat = 'inside'; natOf(d); }, 'routing');
@@ -1656,7 +1656,8 @@ export function createNetwork(lab, opts = {}) {
   /* ---------- show commands ---------- */
   function ifStatus(d, n) { const f = d.ifs[n]; if (f.errd) return ['down', 'down (err-disabled)']; return f.shutdown ? ['administratively down', 'down'] : [f.phys || ((f.svi || f.sub) && f.proto) ? 'up' : 'down', f.proto ? 'up' : 'down']; }
   function showIpBrief(d) {
-    return 'Interface              IP-Address      OK? Method Status                Protocol\n' + Object.keys(d.ifs).sort(natural).map(n => { const f = d.ifs[n], [st, pr] = ifStatus(d, n); return `${(n + ' ').padEnd(23)}${(f.ip || 'unassigned').padEnd(16)}YES ${(f.ip ? 'manual' : 'unset').padEnd(7)}${st.padEnd(22)}${pr}`; }).join('\n');
+    // the column widths IOS uses; an address is from NVRAM once it has been saved
+    return 'Interface                  IP-Address      OK? Method Status                Protocol\n' + Object.keys(d.ifs).sort(natural).map(n => { const f = d.ifs[n], [st, pr] = ifStatus(d, n), saved = f.ip && ((d.startup || {}).ifs || {})[n]; const how = !f.ip ? 'unset' : saved && saved.ip === f.ip ? 'NVRAM' : 'manual'; return `${n.padEnd(26)} ${(f.ip || 'unassigned').padEnd(16)}YES ${how.padEnd(7)}${st.padEnd(22)}${pr}`; }).join('\n');
   }
   function natural(a, b) { return a.localeCompare(b, undefined, { numeric: true }); }
   function showIntStatus(d) {
@@ -1682,8 +1683,61 @@ export function createNetwork(lab, opts = {}) {
   function showInt(d, s, a) {
     const n = a[0], f = d.ifs[n]; if (!f) return err('% Invalid input detected at \'^\' marker.');
     const [st, pr] = ifStatus(d, n), hwmac = f.sub ? d.ifs[f.parent].mac : f.mac;
-    const hw = n.startsWith('Serial') ? cardOf(d, n) : n.startsWith('Vlan') ? 'Ethernet SVI' : d.kind === 'router' ? d.m.hw : n.startsWith('Gig') ? 'Gigabit Ethernet' : 'Fast Ethernet';
-    return `${n} is ${st}, line protocol is ${pr}\n  Hardware is ${hw}, address is ${hwmac} (bia ${hwmac})${f.desc ? `\n  Description: ${f.desc}` : ''}${f.ip ? `\n  Internet address is ${f.ip}/${maskLen(f.mask)}` : ''}${f.sub ? `\n  Encapsulation 802.1Q Virtual LAN, Vlan ID  ${f.encap || 'not set'}.` : ''}\n  MTU 1500 bytes, BW ${n.startsWith('Serial') ? '1544' : n.startsWith('Gig') ? '1000000' : '100000'} Kbit/sec, DLY 10 usec,\n  ${f.phys ? 'Full-duplex' : 'Auto-duplex'}, ${f.phys ? (n.startsWith('Gig') ? '1000Mb/s' : '100Mb/s') : 'Auto-speed'}\n  ...`;
+    const hw = n.startsWith('Serial') ? cardOf(d, n) : n.startsWith('Vlan') ? 'Ethernet SVI' : n.startsWith('Port-channel') ? 'EtherChannel' : n.startsWith('Loopback') ? 'Loopback' : d.kind === 'router' ? d.m.hw : n.startsWith('Gig') ? 'Gigabit Ethernet' : 'Fast Ethernet';
+    const bw = f.bw || (n.startsWith('Serial') ? 1544 : n.startsWith('Gig') || n.startsWith('Vlan') ? 1000000 : n.startsWith('Loopback') ? 8000000 : 100000);
+    const speed = n.startsWith('Gig') ? '1000Mb/s' : '100Mb/s', pkts = f.pkts || 0;
+    const state = f.errd ? ' (err-disabled)' : f.sub || f.loop || f.svi ? '' : f.proto ? ' (connected)' : ' (notconnect)';
+    return `${n} is ${st}, line protocol is ${pr}${d.kind === 'switch' ? state : ''}\n  Hardware is ${hw}, address is ${hwmac} (bia ${hwmac})${f.desc ? `\n  Description: ${f.desc}` : ''}${f.ip ? `\n  Internet address is ${f.ip}/${maskLen(f.mask)}` : ''}
+  MTU ${f.mtu || 1500} bytes, BW ${bw} Kbit/sec, DLY 10 usec,
+     reliability 255/255, txload 1/255, rxload 1/255
+  Encapsulation ${f.sub ? `802.1Q Virtual LAN, Vlan ID  ${f.encap || 'not set'}.` : n.startsWith('Serial') ? 'HDLC, loopback not set' : 'ARPA, loopback not set'}
+  Keepalive set (10 sec)
+  ${f.phys ? `Full-duplex, ${speed}` : 'Auto-duplex, Auto-speed'}, media type is ${n.startsWith('Gig') ? '10/100/1000BaseTX' : '10/100BaseTX'}
+  ARP type: ARPA, ARP Timeout 04:00:00
+  Last input 00:00:01, output 00:00:01, output hang never
+  Last clearing of "show interface" counters never
+  Input queue: 0/75/0/0 (size/max/drops/flushes); Total output drops: 0
+  Queueing strategy: fifo
+  Output queue: 0/40 (size/max)
+  5 minute input rate ${pkts ? 1000 : 0} bits/sec, ${pkts ? 1 : 0} packets/sec
+  5 minute output rate ${pkts ? 1000 : 0} bits/sec, ${pkts ? 1 : 0} packets/sec
+     ${pkts} packets input, ${pkts * 98} bytes, 0 no buffer
+     Received 0 broadcasts (0 IP multicasts)
+     0 runts, 0 giants, 0 throttles
+     0 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored
+     0 watchdog, 0 multicast, 0 pause input
+     ${pkts} packets output, ${pkts * 98} bytes, 0 underruns
+     0 output errors, 0 collisions, 1 interface resets
+     0 unknown protocol drops
+     0 babbles, 0 late collision, 0 deferred
+     0 lost carrier, 0 no carrier, 0 pause output
+     0 output buffer failures, 0 output buffers swapped out`;
+  }
+  function showIpInterface(d, n) {
+    const f = d.ifs[n], [st, pr] = ifStatus(d, n), head = `${n} is ${st}, line protocol is ${pr}`;
+    if (!f.ip) return `${head}\n  Internet protocol processing disabled`;
+    const on = (v) => v ? 'enabled' : 'disabled', noProxy = (f.extra || []).includes('no ip proxy-arp');
+    return `${head}
+  Internet address is ${f.ip}/${maskLen(f.mask)}
+  Broadcast address is 255.255.255.255
+  Address determined by ${((d.startup || {}).ifs || {})[n] && d.startup.ifs[n].ip === f.ip ? 'non-volatile memory' : 'setup command'}
+  MTU is ${f.mtu || 1500} bytes
+  Helper address is ${f.helper || 'not set'}
+  Directed broadcast forwarding is disabled
+  Outgoing Common access list is not set
+  Outgoing access list is ${f.aclOut || 'not set'}
+  Inbound Common access list is not set
+  Inbound  access list is ${f.aclIn || 'not set'}
+  Proxy ARP is ${on(!noProxy)}
+  Local Proxy ARP is disabled
+  Security level is default
+  Split horizon is enabled
+  ICMP redirects are always sent
+  ICMP unreachables are always sent
+  ICMP mask replies are never sent
+  IP fast switching is enabled
+  IP CEF switching is enabled
+  ${f.nat ? `Network address translation is enabled, interface in domain ${f.nat}` : 'Network address translation is disabled'}`;
   }
   function cardOf(d, n) { const s = (d.m.slots || []).find(s => d.modules[s.id] && MODULES[d.modules[s.id]].ports(s).some(p => p.iface === n)); return s ? MODULES[d.modules[s.id]].hw : 'Serial'; }
   function showVlan(d) {
@@ -1769,7 +1823,7 @@ export function createNetwork(lab, opts = {}) {
       const f = d.ifs[n]; if (!f.proto || f.svi || f.sub) continue;
       const pe = peerOf(d.id, n); if (!pe) continue;
       const pd = D(pe.dev); if (pd.kind === 'pc' || pd.kind === 'hub' || !isOn(pd)) continue;
-      rows.push(`${pd.hostname.padEnd(17)}${sh(n).padEnd(18)}${'163'.padStart(7)}${(pd.kind === 'router' ? 'R B S I' : pd.m.l3 ? 'R S I' : 'S I').padStart(13)}  ${pd.m.platform.slice(0, 9).padEnd(10)}${sh(pe.port.iface)}`);
+      rows.push(`${pd.hostname.padEnd(17)}${sh(n).padEnd(18)}${'163'.padStart(7)}${(pd.kind === 'router' ? 'R S I' : pd.m.l3 ? 'R S I' : 'S I').padStart(13)}  ${pd.m.platform.slice(0, 9).padEnd(10)}${sh(pe.port.iface)}`);
     }
     return 'Capability Codes: R - Router, T - Trans Bridge, B - Source Route Bridge\n                  S - Switch, H - Host, I - IGMP, r - Repeater, P - Phone,\n                  D - Remote, C - CVTA, M - Two-port Mac Relay\n\nDevice ID        Local Intrfce     Holdtme    Capability  Platform  Port ID\n' + rows.join('\n') + `\n\nTotal cdp entries displayed : ${rows.length}`;
   }
@@ -1782,7 +1836,7 @@ export function createNetwork(lab, opts = {}) {
     const vl = Object.keys(d.vlans).map(Number).sort((a, b) => a - b).filter(v => !only || v === only);
     const dot = m => m;
     return vl.map(v => {
-      const ports = Object.entries(d.ifs).filter(([, f]) => !f.svi && !f.routed && f.proto && !f.bundle && !f.susp && carries(f, v)).concat(Object.entries(d.ifs).filter(([, f]) => f.bundle && !f.idle && carries(f, v)));
+      const ports = Object.entries(d.ifs).filter(([, f]) => !f.svi && !f.routed && !f.po && f.proto && !f.bundle && !f.susp && carries(f, v)).concat(Object.entries(d.ifs).filter(([, f]) => f.bundle && !f.idle && carries(f, v)));
       if (!ports.length) return '';
       const info = d.stpInfo[v] || { root: d, cost: 0 }, root = info.root, me = root === d;
       const rows = ports.map(([n, f]) => {
@@ -1797,7 +1851,7 @@ export function createNetwork(lab, opts = {}) {
     const def = d.routes.find(r => r.net === '0.0.0.0') || (d.ospf && d.ospf.routes.find(r => r.net === '0.0.0.0'));
     o += def ? `Gateway of last resort is ${isIp(def.via) ? def.via : '0.0.0.0'} to network 0.0.0.0\n\n` : 'Gateway of last resort is not set\n\n';
     const lines = [];
-    for (const [n, f] of Object.entries(d.ifs)) if (f.ip && f.proto) { lines.push([netOf(f.ip, f.mask), `C        ${netOf(f.ip, f.mask)}/${maskLen(f.mask)} is directly connected, ${n}`]); lines.push([f.ip, `L        ${f.ip}/32 is directly connected, ${n}`]); }
+    for (const [n, f] of Object.entries(d.ifs)) if (f.ip && f.proto) { lines.push([netOf(f.ip, f.mask), `C        ${netOf(f.ip, f.mask)}/${maskLen(f.mask)} is directly connected, ${n}`]); if (f.mask !== '255.255.255.255') lines.push([f.ip, `L        ${f.ip}/32 is directly connected, ${n}`]); }
     // one entry per prefix: the lowest administrative distance that can be used
     const best = new Map();
     const usable = r => (r.ad === 110 ? true : isIp(r.via) ? ipsOf(d).some(x => x.up && sameNet(x.ip, r.via, x.mask)) : !!(d.ifs[r.via] && d.ifs[r.via].proto));
@@ -1805,7 +1859,19 @@ export function createNetwork(lab, opts = {}) {
       const k = r.net + '/' + r.mask; if (usable(r) && (!best.has(k) || r.ad < best.get(k).ad)) best.set(k, r);
     }
     for (const r of best.values()) lines.push([r.net, r.ad === 110 ? `${r.ext ? 'O*E2' : 'O   '}     ${r.net}/${maskLen(r.mask)} [110/${r.cost}] via ${r.via}, 00:0${1 + (r.cost % 8)}:${String(10 + (r.cost * 7) % 49)}, ${r.n}` : `S${r.net === '0.0.0.0' ? '*' : ' '}       ${r.net}/${maskLen(r.mask)} [${r.ad}/0] ${isIp(r.via) ? 'via ' + r.via : 'is directly connected, ' + r.via}`]);
-    return o + lines.sort((a, b) => ipn(a[0]) - ipn(b[0])).map(l => l[1]).join('\n');
+    // grouped under the classful network they're carved from, as IOS lists them
+    const classful = ip => { const o = +ip.split('.')[0]; return o < 128 ? 8 : o < 192 ? 16 : 24; };
+    const major = ip => ip.split('.').map((x, i) => (i < classful(ip) / 8 ? x : '0')).join('.');
+    const groups = new Map();
+    for (const l of lines.sort((a, b) => ipn(a[0]) - ipn(b[0]))) { const k = /\/0 /.test(l[1]) ? l[0] : major(l[0]); groups.set(k, [...(groups.get(k) || []), l[1]]); }
+    const out = [];
+    for (const [net, rows] of groups) {
+      const masks = rows.map(r => +(/\/(\d+)/.exec(r) || [])[1]);
+      if (net === '0.0.0.0' || (masks.every(m => m === classful(net)) && rows.length === 1)) out.push(...rows);
+      else if (new Set(masks).size === 1) out.push(`      ${net}/${masks[0]} is subnetted, ${rows.length} subnets`, ...rows.map(r => r.replace(`/${masks[0]} `, ' ')));
+      else out.push(`      ${net}/${classful(net)} is variably subnetted, ${rows.length} subnets, ${new Set(masks).size} masks`, ...rows);
+    }
+    return o + out.join('\n');
   }
   function showArp(d) {
     const rows = [];

@@ -362,7 +362,7 @@ const last = (net, dev) => net.session(dev).lines.slice(-1)[0].text;
   assert.match(last(net, 'R1'), /FULL\//);
   run(net, 'R1', ['show ip route']);
   assert.match(last(net, 'R1'), /O\*E2\s+0\.0\.0\.0\/0 \[110\/1\] via 10\.0\.12\.2/);
-  assert.match(last(net, 'R1'), /C\s+1\.1\.1\.1\/32 is directly connected, Loopback0/);
+  assert.match(last(net, 'R1'), /1\.0\.0\.0\/32 is subnetted, 1 subnets\nC\s+1\.1\.1\.1 is directly connected, Loopback0/);
   net.exec('A', 'ping 8.8.8.8');
   assert.match(last(net, 'A'), /Reply from 8\.8\.8\.8/, 'out through PAT and back');
   net.exec('T', 'ping 8.8.8.8');

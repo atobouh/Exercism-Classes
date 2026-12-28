@@ -82,7 +82,11 @@ export function createIOS(x) {
   /* ---------- show ---------- */
   const names = d => Object.keys(d.ifs).sort(natural);
   const mmss = ms => { const t = Math.max(0, Math.floor(ms / 1000)); return `${String(Math.floor(t / 3600)).padStart(2, '0')}:${String(Math.floor(t / 60) % 60).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; };
-  cmd(EXEC, 'show clock', () => `*${new Date().toUTCString().replace(/^\w+, /, '')}`);
+  cmd(EXEC, 'show clock', d => {
+    const [day, date, month, year, time] = new Date().toUTCString().replace(',', '').split(' ');
+    const synced = (d.extra || []).some(l => /^ntp (server|master)/.test(l)); // a * marks a clock nothing has set
+    return `${synced ? '' : '*'}${time}.000 UTC ${day} ${month} ${+date} ${year}`;
+  });
   cmd(EXEC, 'show users', d => `    Line       User       Host(s)              Idle       Location\n*  0 con 0                idle                 00:00:00`);
   cmd(EXEC, 'show flash', d => `System flash directory:\nFile  Length      Name/status\n  1   ${d.kind === 'router' ? '486' : '21'}000000   ${d.m.platform.toLowerCase().replace(/[^a-z0-9]+/g, '')}-universalk9.bin\n  2   1038        vlan.dat`);
   cmd(EXEC, 'show history', (d, s) => s.hist.slice(-20).map(l => '  ' + l).join('\n'));
