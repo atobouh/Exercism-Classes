@@ -689,6 +689,11 @@
   const leaveLab = () => { if (LABID && bench().net) saveBench(bench().snapshot(), bench().mode); labOn = false; LABID = null; labw.classList.remove('on'); lb.classList.remove('lab-open'); closeCtx(); };
   const closeLab = async () => { const mine = MINE; leaveLab(); await refresh(); if (mine) openLabs(); else if (PAGE) openPage(PAGE.page.id); else renderLibrary(); };
   labw.addEventListener('bench-back', closeLab);
+  labw.addEventListener('bench-cml', safe(async e => {
+    const name = `${String(e.detail.lab || 'lab').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-cml`;
+    if (window.__TAURI__) toast(`Saved ${await api('cml_save', { id: name, text: e.detail.yaml })}`);
+    else download(`${name}.yaml`, e.detail.yaml);
+  }));
   labw.addEventListener('bench-change', e => { if (e.detail.lab === LABID) saveBench(e.detail.state, e.detail.mode); });
   labw.addEventListener('bench-edit', e => { if (MINE && e.detail.lab === LABID) { api('lab_update', { id: LABID, title: e.detail.title.trim() || 'Untitled lab', summary: e.detail.summary, task: e.detail.task }).catch(() => {}); where('Labs', e.detail.title); } });
   labw.addEventListener('bench-start', e => { if (MINE && e.detail.lab === LABID) api('lab_update', { id: LABID, start: e.detail.state }).catch(() => {}); });

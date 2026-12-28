@@ -2087,6 +2087,8 @@ export function createNetwork(lab, opts = {}) {
     setPower, powerCycle: id => powerCycle(D(id)),
     consoleFrom, markOpened: id => { opened.add(id); emit('change'); },
     tasks, ping: (from, to) => ping(D(from), to), simulate: (from, to) => simulate(from, to), simulateDhcp: id => simulateDhcp(id), setWifi, apFor: id => apFor(D(id)), wireless: () => devs.filter(c => c.kind !== 'ap' && radioOf(c) && apFor(c)).map(c => ({ client: c.id, ap: apFor(c).id })),
+    // what a router or switch is running now, as `show running-config` would print it
+    startingConfig: id => showRun(D(id)),
     addresses: () => devs.flatMap(d => ipsOf(d).map(a => ({ dev: d.id, n: a.n, ip: a.ip }))),
     snapshot, restore,
     on(ev, fn) { listeners[ev].push(fn); return () => { listeners[ev] = listeners[ev].filter(f => f !== fn); }; },

@@ -107,6 +107,13 @@ try {
 
   // Simulation: the same kind of ping, frame by frame, and its layers.
   await bench.locator('.cclose').click();
+  // Export for CML: a topology file, with the devices that are on this bench.
+  const [cml] = await Promise.all([page.waitForEvent('download'), bench.locator('[data-t="cml"]').click()]);
+  assert.match(cml.suggestedFilename(), /-cml\.yaml$/);
+  const yaml = (await import('node:fs')).readFileSync(await cml.path(), 'utf8');
+  assert.match(yaml, /^lab:\n  title: /);
+  assert.match(yaml, /node_definition: (desktop|ioll2-xe|iol-xe)/);
+
   await bench.locator('[data-t="sim"]').click();
   await bench.locator('.s-from').selectOption('PC-2');
   await bench.locator('.s-to').fill('10.0.0.1');

@@ -14,6 +14,7 @@
 // `mode="build"` (the lab builder: a device drawer and a task writer).
 
 import { createNetwork, maskLen, short } from './engine.js';
+import { toCML } from './cml.js';
 import { CABLES, CATALOG, MODULES, SFPS } from './catalog.js';
 import { drawDevice, DEFS, GLYPH } from './faceplate.js';
 
@@ -327,6 +328,7 @@ const HTML = `
   <button class="tb" type="button" data-t="labels" aria-pressed="false" title="Show every port name">Labels <span class="k">Alt</span></button>
   <button class="tb" type="button" data-t="fast" aria-pressed="false" title="Run the clock ten times faster, so spanning tree finishes in 3 seconds">Time ×10</button>
   <button class="tb" type="button" data-t="sim" aria-pressed="false" title="Simulation: watch a ping move, frame by frame">Simulation</button>
+  <button class="tb" type="button" data-t="cml" title="Save this lab as a Cisco Modeling Labs file, to run it on real IOS">Export for CML</button>
   <button class="tb" type="button" data-t="sound" aria-pressed="true">Sound</button>
 </div>
 <div class="panel tray" role="toolbar" aria-label="Cables"></div>
@@ -1069,6 +1071,7 @@ export class OctetBench extends HTMLElement {
       if (t === 'zin') this.zoomAt(1.25, ...this.center()); else if (t === 'zout') this.zoomAt(0.8, ...this.center()); else if (t === 'fit') this.fit();
       else if (t === 'labels') { this.labelsOn = !this.labelsOn; b.setAttribute('aria-pressed', this.labelsOn); this.applyView(); }
       else if (t === 'fast') { this.setSpeed(this.speed === 1 ? 10 : 1); this.toast(this.speed === 1 ? 'Real time. Spanning tree takes 30 seconds again.' : 'Ten times faster. Spanning tree now finishes in 3 seconds.'); }
+      else if (t === 'cml') this.exportCml();
       else if (t === 'sound') { this.sound = !this.sound; b.setAttribute('aria-pressed', this.sound); }
       else if (t === 'sim') this.simToggle();
       else if (t === 'brief') { const br = this.$('.brief'); br.classList.toggle('min'); b.setAttribute('aria-pressed', !br.classList.contains('min')); }
@@ -1129,6 +1132,16 @@ export class OctetBench extends HTMLElement {
     if (x + r.width > host.width - 12) x = e.clientX - host.left - r.width - 18;
     if (y + r.height > host.height - 12) y = e.clientY - host.top - r.height - 18;
     card.style.left = x + 'px'; card.style.top = y + 'px';
+  }
+  // the lab as it starts, not as you've left it, for CML to run on real IOS
+  exportCml() {
+    const net = createNetwork(this.lab, { booted: true });
+    // a lab you're building lives on the bench; a shipped one starts from its file
+    const board = this.mode === 'build' || !(this.lab.devices || this.lab.device || []).length ? this.net.snapshot() : this.lab.start;
+    if (board) net.restore(board);
+    const { yaml, notes } = toCML(net);
+    this.dispatchEvent(new CustomEvent('bench-cml', { bubbles: true, composed: true, detail: { lab: this.lab.id, yaml, notes } }));
+    this.toast(notes.length ? notes[0] : 'Exported. In CML, choose Import and pick the file.');
   }
   linkOf(devId, p) { const c = this.net.cables.find(c => [c.a, c.b].some(x => x && x.dev === devId && x.port === p.key)); if (!c) return null; const o = c.a && c.a.dev === devId && c.a.port === p.key ? c.b : c.a; return { c, o }; }
   portCard(pt) {

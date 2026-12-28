@@ -207,9 +207,14 @@ fn fresh(mut s: Value) -> Value {
 
 /// Writes the `.octet-lab` file into `dir` without replacing another one.
 pub fn write_file(dir: &Path, id: &str, text: &str) -> Result<PathBuf, String> {
+    write_new(dir, id, "octet-lab", text)
+}
+
+/// Writes `id.ext` into `dir`, numbering it rather than replacing a file.
+pub fn write_new(dir: &Path, id: &str, ext: &str, text: &str) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("can't reach {}: {e}", dir.display()))?;
-    let p = std::iter::once(dir.join(format!("{id}.octet-lab")))
-        .chain((2..).map(|n| dir.join(format!("{id}-{n}.octet-lab"))))
+    let p = std::iter::once(dir.join(format!("{id}.{ext}")))
+        .chain((2..).map(|n| dir.join(format!("{id}-{n}.{ext}"))))
         .find(|p| !p.exists())
         .unwrap();
     std::fs::write(&p, text).map_err(|e| format!("can't save {}: {e}", p.display()))?;

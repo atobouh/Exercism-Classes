@@ -816,6 +816,16 @@ impl App {
                 let dir = self.downloads.clone().ok_or("this Octet has no Downloads folder to save to")?;
                 Ok(json!(labs::write_file(&dir, &id, &self.mine.export(&id)?)?.display().to_string()))
             }
+            // a lab as a CML topology, saved where downloads go
+            "cml_save" => {
+                let id: String = arg(args, "id")?;
+                if !octet_core::content::valid_id(&id) {
+                    return Err("bad file name".into());
+                }
+                let text: String = arg(args, "text")?;
+                let dir = self.downloads.clone().ok_or("this Octet has no Downloads folder to save to")?;
+                Ok(json!(labs::write_new(&dir, &id, "yaml", &text)?.display().to_string()))
+            }
             "lab_import" => {
                 let text: String = arg(args, "text")?;
                 Ok(match self.mine.import(&text, self.now()) {
