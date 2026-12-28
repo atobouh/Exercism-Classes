@@ -1,0 +1,93 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "srwe-05-choose-the-root"
+title = "Choose the root bridge"
+summary = "Three switches in a triangle have elected a root by accident of MAC address. Decide which one it should be."
+booted = true
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -380
+y = -240
+config = """
+interface fa0/1
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "S2"
+model = "WS-C2960+24TC-L"
+x = 220
+y = -240
+config = """
+interface fa0/1
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "S3"
+model = "WS-C2960+24TC-L"
+x = -80
+y = 40
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -440
+y = 200
+ip = "192.168.1.10"
+mask = "255.255.255.0"
+
+[[device]]
+id = "PC-B"
+model = "PC"
+x = 280
+y = 200
+ip = "192.168.1.11"
+mask = "255.255.255.0"
+
+[[cable]]
+type = "straight"
+a = "PC-A NIC"
+b = "S1 F0/1"
+
+[[cable]]
+type = "straight"
+a = "PC-B NIC"
+b = "S2 F0/1"
+
+[[cable]]
+type = "cross"
+a = "S1 G0/1"
+b = "S2 G0/1"
+
+[[cable]]
+type = "cross"
+a = "S1 G0/2"
+b = "S3 G0/1"
+
+[[cable]]
+type = "cross"
+a = "S2 G0/2"
+b = "S3 G0/2"
+
+[[task]]
+text = "Console into S2 and run `show spanning-tree`. Note who the root is, and which port is **Altn BLK** somewhere in the triangle."
+hint = "Plug a console cable from PC-B COM1 into S2 CONSOLE."
+check = { console = "S2" }
+
+[[task]]
+text = "Make **S2** the root bridge for VLAN 1."
+hint = "`spanning-tree vlan 1 root primary`, or set a priority that is a multiple of 4096 and lower than the others."
+check = { stproot = { device = "S2", vlan = 1 } }
+
+[[task]]
+text = "Make **S3** the backup: if S2 failed, S3 should take over, not S1. With S2 root and S3 second, the link between S1 and S3 has its blocked end on S1."
+hint = "On S3: `spanning-tree vlan 1 root secondary`."
+check = { stpblocked = { device = "S1", iface = "g0/2" } }
+
+[[task]]
+text = "Confirm the network still works: ping from PC-A to PC-B."
+hint = "Ports that changed role take 30 seconds to forward."
+check = { pinged = { from = "PC-A", to = "192.168.1.11" } }

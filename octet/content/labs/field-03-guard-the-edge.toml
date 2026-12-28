@@ -1,0 +1,63 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "field-03-guard-the-edge"
+title = "Guard the edge"
+summary = "Someone will plug a switch into a desk port. Make sure it cannot join the spanning tree."
+booted = true
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -200
+y = -160
+config = """
+interface fa0/2
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "ROGUE"
+model = "WS-C2960+24TC-L"
+x = 200
+y = 0
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -440
+y = 200
+ip = "192.168.1.10"
+mask = "255.255.255.0"
+
+[[device]]
+id = "SERVER"
+model = "PC"
+x = 0
+y = 200
+ip = "192.168.1.50"
+mask = "255.255.255.0"
+
+[[cable]]
+type = "straight"
+a = "SERVER NIC"
+b = "S1 F0/2"
+
+[[cable]]
+type = "straight"
+a = "PC-A NIC"
+b = "S1 F0/1"
+
+[[task]]
+text = "On S1 `F0/1`, the desk port, turn on **PortFast** and **BPDU guard**. Console in from PC-A."
+hint = "`spanning-tree portfast`, then `spanning-tree bpduguard enable`."
+check = { bpduguard = { device = "S1", iface = "f0/1" } }
+
+[[task]]
+text = "Unplug PC-A and connect ROGUE `F0/1` to S1 `F0/1` with a crossover cable. The port shuts itself down."
+hint = "A switch sends BPDUs; a PC does not. That is what gives it away."
+check = { errdisabled = { device = "S1", iface = "f0/1" } }
+
+[[task]]
+text = "Put PC-A back and recover the port, then reach the server."
+hint = "`shutdown`, then `no shutdown` on S1 F0/1."
+check = { pinged = { from = "PC-A", to = "192.168.1.50" } }

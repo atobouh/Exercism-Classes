@@ -480,4 +480,23 @@ const last = (net, dev) => net.session(dev).lines.slice(-1)[0].text;
   assert.equal(again.ifStatus('S1', 'FastEthernet0/1')[1], 'down (err-disabled)', 'a saved bench stays err-disabled');
 }
 
+{ // spanning tree: one tree per VLAN, moved by priority, held by root guard
+  const sw = (id, config) => ({ id, model: 'WS-C2960+24TC-L', config });
+  const trunks = 'vlan 10\ninterface range g0/1 - 2\n switchport mode trunk';
+  const net = createNetwork({
+    booted: true, devices: [sw('S1', trunks), sw('S2', trunks), sw('S3', trunks)],
+    cables: [{ type: 'cross', a: 'S1 G0/1', b: 'S2 G0/1' }, { type: 'cross', a: 'S1 G0/2', b: 'S3 G0/1' }, { type: 'cross', a: 'S2 G0/2', b: 'S3 G0/2' }], tasks: [],
+  });
+  const stp = (dev, v) => { run(net, dev, ['enable', `show spanning-tree vlan ${v}`]); return last(net, dev); };
+  assert.match(stp('S1', 1), /This bridge is the root/);
+  assert.match(stp('S3', 1), /Gi0\/2\s+Altn BLK/);
+  run(net, 'S3', ['conf t', 'spanning-tree vlan 10 priority 4096', 'end']); net.tick(40000);
+  assert.match(stp('S3', 10), /This bridge is the root/);
+  assert.match(stp('S1', 1), /This bridge is the root/, 'each VLAN has its own tree');
+  run(net, 'S3', ['conf t', 'spanning-tree vlan 10 priority 1000']);
+  assert.match(last(net, 'S3'), /increments of 4096/);
+  run(net, 'S3', ['end']);
+  run(net, 'S1', ['enable', 'conf t', 'int g0/2', 'spanning-tree guard root', 'end']); net.tick(40000);
+  assert.match(stp('S1', 10), /Gi0\/2\s+Desg BLK\*.*ROOT_Inc/);
+}
 console.log('engine: all checks passed');

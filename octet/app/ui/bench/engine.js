@@ -228,6 +228,7 @@ export function createNetwork(lab, opts = {}) {
       fa._phys = fb._phys = optics && !fa.shutdown && !fb.shutdown && !fa.errd && !fb.errd && isOn(da) && isOn(db);
     }
     bundle();
+    stp();
     for (const d of devs) {
       for (const [n, f] of Object.entries(d.ifs)) {
         if (f.svi || f.sub || f.loop || f.po) continue;
@@ -290,11 +291,77 @@ export function createNetwork(lab, opts = {}) {
       g.push(l); groups.set(key, g);
       for (const f of [fa, fb]) { f.flag = 'P'; f.bundle = 'Po' + f.chan; f.idle = g.length > 1; }
     }
-    // one logical link between two switches forwards; spanning tree blocks the rest
-    const pairs = new Map();
-    for (const l of links) if (!l.fa.susp && !l.fa.idle) { const k = l.a.id + '|' + l.b.id; pairs.set(k, [...(pairs.get(k) || []), l]); }
-    for (const g of pairs.values()) for (const l of g.slice(1)) { const [f] = l.a.ifs.Vlan1.mac > l.b.ifs.Vlan1.mac ? [l.fa] : [l.fb]; f.blocked = true; }
   }
+
+  /* ---------- spanning tree ---------- */
+  // One tree per VLAN, as PVST+ does it: the lowest bridge ID is the root,
+  // every other switch keeps its cheapest port toward it, each link has one
+  // designated end, and whatever is left over blocks.
+  const prioOf = (d, v) => ((d.stpPrio || {})[v] ?? 32768) + v;
+  const bidOf = (d, v) => String(prioOf(d, v)).padStart(5, '0') + d.ifs.Vlan1.mac;
+  const costOf = (n, f) => f.stpCost || (f.bundle ? 3 : n.startsWith('Ten') ? 2 : n.startsWith('Gig') ? 4 : 19);
+  const carries = (f, v) => f.mode === 'trunk' ? allows(f, v) : f.vlan === v;
+  const portId = (d, n, f) => f.bundle ? 64 + f.chan : pindex(d, n) + 1;
+  const less = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
+  function stp() {
+    const sw = devs.filter(d => d.kind === 'switch');
+    for (const d of sw) { d.stpInfo = {}; for (const f of Object.values(d.ifs)) { f.wasBlocked = f.blocked; f.blk = new Set(); f.role = {}; f.blocked = false; f.toSwitch = false; f.rootBad = false; } }
+    const links = [];
+    for (const c of cables) {
+      if (!c.a || !c.b || isCon(c)) continue;
+      const a = D(c.a.dev), b = D(c.b.dev); if (a.kind !== 'switch' || b.kind !== 'switch') continue;
+      const na = portOf(c.a).iface, nb = portOf(c.b).iface, fa = a.ifs[na], fb = b.ifs[nb];
+      if (!fa || !fb || !fa._phys || fa.routed || fb.routed) continue;
+      // BPDU guard: an edge port that hears another switch shuts itself down
+      let tripped = false;
+      for (const [d, n, f] of [[a, na, fa], [b, nb, fb]]) if (f.bpduguard || (d.bpduDefault && edge(d, f))) { f.errd = true; f.tripped = true; tripped = true; log(d, `%SPANTREE-2-BLOCK_BPDUGUARD: Received BPDU on port ${n} with BPDU Guard enabled. Disabling port.`); log(d, `%PM-4-ERR_DISABLE: bpduguard error detected on ${short(n)}, putting ${short(n)} in err-disable state`); }
+      if (tripped) { fa._phys = fb._phys = false; continue; }
+      fa.toSwitch = fb.toSwitch = true;
+      if (a !== b && !fa.susp && !fa.idle) links.push({ a, na, fa, b, nb, fb });
+    }
+    const vlans = [...new Set(sw.flatMap(d => Object.keys(d.vlans).map(Number)))].sort((x, y) => x - y);
+    for (const v of vlans) tree(v, sw, links.filter(l => l.a.vlans[v] && l.b.vlans[v] && carries(l.fa, v) && carries(l.fb, v)));
+    for (const d of sw) for (const [n, f] of Object.entries(d.ifs)) {
+      if (f.svi || f.routed || f.po) continue;
+      const mine = vlans.filter(v => d.vlans[v] && carries(f, v));
+      f.blocked = !!mine.length && mine.every(v => f.blk.has(v));
+      // a port that stops blocking listens and learns first
+      if (f.wasBlocked && !f.blocked) f.upSince = clock;
+    }
+  }
+  function tree(v, sw, all) {
+    let links = all;
+    for (;;) {
+      const root = new Map(), cost = new Map(), via = new Map();
+      for (const d of sw.filter(d => d.vlans[v]).sort((x, y) => bidOf(x, v) < bidOf(y, v) ? -1 : 1)) {
+        if (root.has(d)) continue;
+        root.set(d, d); cost.set(d, 0);
+        const done = new Set();
+        for (;;) {
+          let u = null; for (const [x, r] of root) if (r === d && !done.has(x) && (!u || less([cost.get(x), bidOf(x, v)], [cost.get(u), bidOf(u, v)]))) u = x;
+          if (!u) break; done.add(u);
+          for (const l of links) for (const [from, fn, ff, to, tn, tf] of [[l.a, l.na, l.fa, l.b, l.nb, l.fb], [l.b, l.nb, l.fb, l.a, l.na, l.fa]]) {
+            if (from !== u || done.has(to)) continue;
+            const c = cost.get(u) + costOf(tn, tf), key = [c, bidOf(u, v), portId(u, fn, ff), portId(to, tn, tf)];
+            if (!via.has(to) || less(key, via.get(to).key)) { root.set(to, d); cost.set(to, c); via.set(to, { key, port: tf, name: tn, link: l }); }
+          }
+        }
+      }
+      // root guard: a guarded port may never become the way to the root
+      const bad = [...via.values()].find(x => x.port.guard === 'root');
+      if (bad) { bad.port.blk.add(v); bad.port.rootBad = true; bad.port.role[v] = 'Desg'; links = links.filter(l => l !== bad.link); continue; }
+      for (const l of links) {
+        const end = (d, n, f) => ({ d, n, f, key: [cost.get(d), bidOf(d, v), portId(d, n, f)] });
+        const x = end(l.a, l.na, l.fa), y = end(l.b, l.nb, l.fb), [best, other] = less(x.key, y.key) ? [x, y] : [y, x];
+        best.f.role[v] = 'Desg';
+        if ((via.get(other.d) || {}).port === other.f) other.f.role[v] = 'Root';
+        else { other.f.role[v] = 'Altn'; other.f.blk.add(v); }
+      }
+      for (const [d, r] of root) d.stpInfo[v] = { root: r, cost: cost.get(d), port: (via.get(d) || {}).name };
+      return;
+    }
+  }
+  const edge = (d, f) => f.portfast || (!!d.pfDefault && f.mode === 'access');
 
   /* ---------- port security ---------- */
   // May a frame from `smac` come in on this secure port? Learns it if there's room.
@@ -311,10 +378,11 @@ export function createNetwork(lab, opts = {}) {
     if (ps.violation !== 'protect' && (fresh || ps.violation === 'shutdown')) log(d, `%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address ${smac} on port ${n}.`);
     return false;
   }
-  function forwarding(d, n) {
-    const f = d.ifs[n]; if (!f || !f.proto || f.blocked || f.susp) return false;
+  function forwarding(d, n, v) {
+    const f = d.ifs[n]; if (!f || !f.proto || f.susp || f.blocked || (v != null && f.blk && f.blk.has(v))) return false;
     if (d.kind !== 'switch' || f.svi || f.routed) return true;
-    return f.portfast || clock - f.upSince >= STP_FORWARD;
+    // Rapid PVST+ settles a link between switches at once; an edge port still waits unless it's PortFast
+    return edge(d, f) || clock - f.upSince >= (d.stpMode === 'rapid-pvst' && f.toSwitch ? 2000 : STP_FORWARD);
   }
   function stpState(d, n) {
     const f = d.ifs[n]; if (!f || !f.proto) return 'down';
@@ -352,11 +420,11 @@ export function createNetwork(lab, opts = {}) {
     };
     const leave = (dId, n, vlan, tagged, parent, skip) => {
       const d = D(dId);
-      if (!forwarding(d, n) || d.ifs[n].idle) return;
+      if (!forwarding(d, n, vlan) || d.ifs[n].idle) return;
       for (const pe of peersOf(dId, n)) {
         if (pe.dev === skip) continue;
         const pd = D(pe.dev);
-        if (!forwarding(pd, pe.port.iface)) continue;
+        if (!forwarding(pd, pe.port.iface, vlan)) continue;
         edges.push({ a: { dev: dId, n }, b: { dev: pe.dev, n: pe.port.iface }, cable: pe.cable, vlan, tagged, parent, depth: parent < 0 ? 0 : edges[parent].depth + 1 });
         enter(pe.dev, pe.port.iface, vlan, tagged, edges.length - 1);
       }
@@ -1036,6 +1104,23 @@ export function createNetwork(lab, opts = {}) {
   cmd(EXEC, 'show cdp neighbors', showCdp);
   cmd(EXEC, 'show mac address-table', showMac, 'switch');
   cmd(EXEC, 'show spanning-tree', showStp, 'switch');
+  cmd(EXEC, 'show spanning-tree vlan <num>', showStp, 'switch');
+  const bad = () => err("% Invalid input detected at '^' marker.");
+  const setPrio = (d, list, p) => { d.stpPrio = d.stpPrio || {}; for (const v of list) d.stpPrio[v] = typeof p === 'function' ? p(v) : p; };
+  cmd('conf', 'spanning-tree vlan <word> priority <num>', (d, s, a) => { const l = vlanSet(a[0]), p = +a[1]; if (!l) return bad(); if (p % 4096 || p > 61440) return err('% Bridge Priority must be in increments of 4096.'); setPrio(d, l, p); }, 'switch');
+  cmd('conf', 'spanning-tree vlan <word> root <word>', (d, s, a) => {
+    const l = vlanSet(a[0]), which = a[1].toLowerCase(); if (!l || !['primary', 'secondary'].includes(which)) return bad();
+    if (which === 'secondary') return setPrio(d, l, 28672);
+    setPrio(d, l, v => { const r = d.stpInfo[v] && d.stpInfo[v].root, p = r && r !== d ? prioOf(r, v) - v : 32768; return p > 24576 ? 24576 : Math.max(0, p - 4096); });
+  }, 'switch');
+  cmd('conf', 'no spanning-tree vlan <word> priority', (d, s, a) => { for (const v of vlanSet(a[0]) || []) delete (d.stpPrio || {})[v]; }, 'switch');
+  cmd('conf', 'spanning-tree mode <word>', (d, s, a) => { const m = a[0].toLowerCase(); if (!['pvst', 'rapid-pvst'].includes(m)) return bad(); d.stpMode = m; }, 'switch');
+  cmd('conf', 'spanning-tree portfast default', d => { d.pfDefault = true; }, 'switch');
+  cmd('conf', 'spanning-tree portfast bpduguard default', d => { d.bpduDefault = true; }, 'switch');
+  cmd('if', 'spanning-tree bpduguard <word>', (d, s, a) => { const w = a[0].toLowerCase(); if (!['enable', 'disable'].includes(w)) return bad(); ifc(d, s).bpduguard = w === 'enable'; }, 'switch');
+  cmd('if', 'spanning-tree guard <word>', (d, s, a) => { if (!['root', 'none'].includes(a[0].toLowerCase())) return bad(); ifc(d, s).guard = a[0].toLowerCase() === 'root' ? 'root' : ''; }, 'switch');
+  cmd('if', 'no spanning-tree guard', (d, s) => { ifc(d, s).guard = ''; }, 'switch');
+  cmd('if', 'spanning-tree cost <num>', (d, s, a) => { ifc(d, s).stpCost = +a[0]; }, 'switch');
   cmd(EXEC, 'show etherchannel summary', showEther, 'switch');
   cmd(EXEC, 'show port-security', showSecurity, 'switch');
   cmd(EXEC, 'show port-security address', showSecureMacs, 'switch');
@@ -1385,7 +1470,7 @@ export function createNetwork(lab, opts = {}) {
     if (f.desc) o += ` description ${f.desc}\n`;
     if (f.sub && f.encap) o += ` encapsulation dot1Q ${f.encap}${f.nativeTag ? ' native' : ''}\n`;
     if (f.routed) o += ' no switchport\n';
-    else if (d.kind === 'switch' && !f.svi) { if (f.mode === 'trunk') { if (f.native !== 1) o += ` switchport trunk native vlan ${f.native}\n`; if (f.allowed) o += ` switchport trunk allowed vlan ${vlanText(f.allowed)}\n`; o += ' switchport mode trunk\n'; } else { if (f.vlan !== 1) o += ` switchport access vlan ${f.vlan}\n`; if (f.vlan !== 1 || f.portfast || f.modeSet) o += ' switchport mode access\n'; } if (f.psec) { const p = f.psec; if (p.max !== 1) o += ` switchport port-security maximum ${p.max}\n`; if (p.violation !== 'shutdown') o += ` switchport port-security violation ${p.violation}\n`; if (p.sticky) o += ' switchport port-security mac-address sticky\n'; for (const m of p.macs) if (m.type !== 'SecureDynamic') o += ` switchport port-security mac-address ${m.type === 'SecureSticky' ? 'sticky ' : ''}${m.mac}\n`; if (p.on) o += ' switchport port-security\n'; } if (f.chan) o += ` channel-group ${f.chan} mode ${f.chanMode}\n`; if (f.portfast) o += ' spanning-tree portfast\n'; }
+    else if (d.kind === 'switch' && !f.svi) { if (f.mode === 'trunk') { if (f.native !== 1) o += ` switchport trunk native vlan ${f.native}\n`; if (f.allowed) o += ` switchport trunk allowed vlan ${vlanText(f.allowed)}\n`; o += ' switchport mode trunk\n'; } else { if (f.vlan !== 1) o += ` switchport access vlan ${f.vlan}\n`; if (f.vlan !== 1 || f.portfast || f.modeSet) o += ' switchport mode access\n'; } if (f.psec) { const p = f.psec; if (p.max !== 1) o += ` switchport port-security maximum ${p.max}\n`; if (p.violation !== 'shutdown') o += ` switchport port-security violation ${p.violation}\n`; if (p.sticky) o += ' switchport port-security mac-address sticky\n'; for (const m of p.macs) if (m.type !== 'SecureDynamic') o += ` switchport port-security mac-address ${m.type === 'SecureSticky' ? 'sticky ' : ''}${m.mac}\n`; if (p.on) o += ' switchport port-security\n'; } if (f.chan) o += ` channel-group ${f.chan} mode ${f.chanMode}\n`; if (f.portfast) o += ' spanning-tree portfast\n'; if (f.bpduguard) o += ' spanning-tree bpduguard enable\n'; if (f.guard) o += ` spanning-tree guard ${f.guard}\n`; if (f.stpCost) o += ` spanning-tree cost ${f.stpCost}\n`; }
     o += f.ip ? ` ip address ${f.ip} ${f.mask}\n` : (d.kind === 'router' || f.svi || f.routed ? ' no ip address\n' : '');
     if (f.helper) o += ` ip helper-address ${f.helper}\n`;
     if (f.aclIn) o += ` ip access-group ${f.aclIn} in\n`;
@@ -1403,6 +1488,7 @@ export function createNetwork(lab, opts = {}) {
     if (only) { const f = d.ifs[only]; if (!f) return err('% Invalid input detected at \'^\' marker.'); return `Building configuration...\n\nCurrent configuration : ${120 + runIf(d, only, f).length} bytes\n!\n${runIf(d, only, f)}end`; }
     let o = `Building configuration...\n\nCurrent configuration : ${1200 + Object.keys(d.ifs).length * 40} bytes\n!\nversion ${d.kind === 'router' ? '17.9' : '15.2'}\n!\nhostname ${d.hostname}\n!\n${d.secret ? 'enable secret 9 $9$' + 'nhEmQVczB7dqsO$X.HsgL6x1il0RxkOSSvyQYwucySCt7qFm4v7pqCxkKM\n!\n' : ''}`;
     if (d.routing) o += 'ip routing\n!\n';
+    if (d.kind === 'switch') { const st = `${d.stpMode ? `spanning-tree mode ${d.stpMode}\n` : ''}${d.pfDefault ? 'spanning-tree portfast default\n' : ''}${d.bpduDefault ? 'spanning-tree portfast bpduguard default\n' : ''}${Object.entries(d.stpPrio || {}).map(([v, p]) => `spanning-tree vlan ${v} priority ${p}\n`).join('')}`; if (st) o += st + '!\n'; }
     for (const [a, b] of d.dhcpExcl || []) o += `ip dhcp excluded-address ${a}${b && b !== a ? ' ' + b : ''}\n`;
     for (const [name, p] of Object.entries(d.dhcpPools || {})) o += `!\nip dhcp pool ${name}\n${p.net ? ` network ${p.net} ${p.mask}\n` : ''}${p.gw ? ` default-router ${p.gw}\n` : ''}${p.dns ? ` dns-server ${p.dns}\n` : ''}${p.domain ? ` domain-name ${p.domain}\n` : ''}`;
     if (d.dhcpPools || d.dhcpExcl) o += '!\n';
@@ -1454,14 +1540,19 @@ export function createNetwork(lab, opts = {}) {
     const rows = Object.entries(d.macs).map(([m, e]) => `${String(e.vlan).padStart(4)}    ${m}    DYNAMIC     ${(d.ifs[e.port] || {}).bundle || short(e.port)}`);
     return `          Mac Address Table\n-------------------------------------------\n\nVlan    Mac Address       Type        Ports\n----    -----------       --------    -----\n${rows.join('\n')}\nTotal Mac Addresses for this criterion: ${rows.length}`;
   }
-  function showStp(d) {
-    const vl = Object.keys(d.vlans).map(Number).sort((a, b) => a - b);
+  function showStp(d, sess_, args) {
+    const only = args && args[0] ? +args[0] : null;
+    const vl = Object.keys(d.vlans).map(Number).sort((a, b) => a - b).filter(v => !only || v === only);
+    const dot = m => m;
     return vl.map(v => {
-      const ports = Object.entries(d.ifs).filter(([, f]) => !f.svi && f.proto && !f.bundle && !f.susp && (f.mode === 'trunk' || f.vlan === v));
+      const ports = Object.entries(d.ifs).filter(([, f]) => !f.svi && !f.routed && f.proto && !f.bundle && !f.susp && carries(f, v)).concat(Object.entries(d.ifs).filter(([, f]) => f.bundle && !f.idle && carries(f, v)));
       if (!ports.length) return '';
-      const id = d.ifs.Vlan1.mac;
-      return `VLAN${String(v).padStart(4, '0')}\n  Spanning tree enabled protocol ieee\n  Root ID    Priority    ${32768 + v}\n             Address     ${id}\n             This bridge is the root\n             Hello Time   2 sec  Max Age 20 sec  Forward Delay 15 sec\n\nInterface           Role Sts Cost      Prio.Nbr Type\n------------------- ---- --- --------- -------- --------------------------------\n` +
-        ports.map(([n, f]) => { const st = stpState(d, n); return `${short(n).padEnd(20)}${f.blocked ? 'Altn' : 'Desg'} ${({ forwarding: 'FWD', listening: 'LIS', learning: 'LRN', blocking: 'BLK' })[st]} ${(f.po ? '3' : n.startsWith('Gig') ? '4' : '19').padEnd(10)}128.${String(f.po ? 64 + +n.slice(12) : d.m.ports.findIndex(p => p.iface === n) + 1).padEnd(4)}${f.portfast ? 'P2p Edge' : 'P2p'}`; }).join('\n');
+      const info = d.stpInfo[v] || { root: d, cost: 0 }, root = info.root, me = root === d;
+      const rows = ports.map(([n, f]) => {
+        const role = f.rootBad ? 'Desg' : f.role[v] || 'Desg', st = f.blk.has(v) ? 'BLK' : ({ forwarding: 'FWD', listening: 'LIS', learning: 'LRN', blocking: 'BLK' })[stpState(d, n)];
+        return `${(f.bundle || short(n)).padEnd(20)}${role.padEnd(5)}${st}${f.rootBad ? '*' : ' '}${String(costOf(n, f)).padEnd(10)}128.${String(portId(d, n, f)).padEnd(4)}${f.rootBad ? 'P2p *ROOT_Inc' : edge(d, f) ? 'P2p Edge' : 'P2p'}`;
+      });
+      return `VLAN${String(v).padStart(4, '0')}\n  Spanning tree enabled protocol ${d.stpMode === 'rapid-pvst' ? 'rstp' : 'ieee'}\n  Root ID    Priority    ${prioOf(root, v)}\n             Address     ${root.ifs.Vlan1.mac}\n             ${me ? 'This bridge is the root' : `Cost        ${info.cost}\n             Port        ${short(info.port)}`}\n\n  Bridge ID  Priority    ${prioOf(d, v)}  (priority ${prioOf(d, v) - v} sys-id-ext ${v})\n             Address     ${d.ifs.Vlan1.mac}\n\nInterface           Role Sts Cost      Prio.Nbr Type\n------------------- ---- --- --------- -------- --------------------------------\n${rows.join('\n')}`;
     }).filter(Boolean).join('\n\n');
   }
   function showRoute(d) {
@@ -1583,6 +1674,10 @@ export function createNetwork(lab, opts = {}) {
     if (k.portsec) { const c = k.portsec, d = D(c.device), p = d.ifs[parseIf(d, c.iface)].psec; return !!p && p.on && (!c.max || p.max === c.max) && (!c.violation || p.violation === c.violation) && (c.sticky === undefined || p.sticky === c.sticky) && (!c.learned || p.macs.length >= c.learned); }
     if (k.violation) { const d = D(k.violation.device), p = d.ifs[parseIf(d, k.violation.iface)].psec; return !!p && p.hit; }
     if (k.recovered) { const d = D(k.recovered.device), f = d.ifs[parseIf(d, k.recovered.iface)]; return !!f.psec && f.psec.hit && !f.errd && f.proto; }
+    if (k.bpduguard) { const d = D(k.bpduguard.device), f = d.ifs[parseIf(d, k.bpduguard.iface)]; return !!f.bpduguard || (!!d.bpduDefault && edge(d, f)); }
+    if (k.stproot) { const d = D(k.stproot.device), i = d.stpInfo[k.stproot.vlan || 1]; return !!i && i.root === d; }
+    if (k.stpblocked) { const d = D(k.stpblocked.device), f = d.ifs[parseIf(d, k.stpblocked.iface)]; return !!f.blk && f.proto && f.blk.has(k.stpblocked.vlan || 1); }
+    if (k.errdisabled) { const d = D(k.errdisabled.device); const f = d.ifs[parseIf(d, k.errdisabled.iface)]; return !!f.errd || !!f.tripped; }
     if (k.trunk) { const d = D(k.trunk.device), n = parseIf(d, k.trunk.iface); return !!n && d.ifs[n].mode === 'trunk' && d.ifs[n].proto; }
     return false;
   }
@@ -1625,7 +1720,7 @@ export function createNetwork(lab, opts = {}) {
 
   function snapshot() {
     return {
-      clock, devices: devs.map(d => ({ id: d.id, model: d.model, modules: { ...d.modules }, sfp: { ...d.sfp }, routing: d.routing, x: d.x, y: d.y, hostname: d.hostname, power: d.power, ip: d.ip, mask: d.mask, pcgw: d.pcgw, routes: d.routes, vlans: d.vlans, gw: d.gw, secret: d.secret, acls: d.acls || null, nat: d.nat || null, ospfCfg: d.ospfCfg || null, dhcpPools: d.dhcpPools || null, dhcpExcl: d.dhcpExcl || null, dhcpBind: d.dhcpBind || null, dhcp: !!d.dhcp, apipa: !!d.apipa, dns: d.dns || '', wifi: d.wifi || null, ifs: Object.fromEntries(Object.entries(d.ifs).map(([n, f]) => [n, { shutdown: f.shutdown, ip: f.ip, mask: f.mask, mode: f.mode, vlan: f.vlan, native: f.native, portfast: f.portfast, clock: f.clock, desc: f.desc, encap: f.encap, sub: f.sub, parent: f.parent, svi: f.svi, routed: f.routed, mac: f.mac, nativeTag: f.nativeTag, allowed: f.allowed || null, loop: f.loop || undefined, aclIn: f.aclIn || undefined, aclOut: f.aclOut || undefined, nat: f.nat || undefined, helper: f.helper || undefined, ospfCost: f.ospfCost || undefined, ospfArea: f.ospfArea ?? undefined, ospfPri: f.ospfPri ?? undefined, bw: f.bw || undefined, chan: f.chan || undefined, chanMode: f.chanMode || undefined, po: f.po || undefined, psec: f.psec ? JSON.parse(JSON.stringify(f.psec)) : undefined, errd: f.errd || undefined, modeSet: f.modeSet || undefined }])) })),
+      clock, devices: devs.map(d => ({ id: d.id, model: d.model, modules: { ...d.modules }, sfp: { ...d.sfp }, routing: d.routing, x: d.x, y: d.y, hostname: d.hostname, power: d.power, ip: d.ip, mask: d.mask, pcgw: d.pcgw, routes: d.routes, vlans: d.vlans, stpPrio: d.stpPrio || null, stpMode: d.stpMode || '', pfDefault: !!d.pfDefault, bpduDefault: !!d.bpduDefault, gw: d.gw, secret: d.secret, acls: d.acls || null, nat: d.nat || null, ospfCfg: d.ospfCfg || null, dhcpPools: d.dhcpPools || null, dhcpExcl: d.dhcpExcl || null, dhcpBind: d.dhcpBind || null, dhcp: !!d.dhcp, apipa: !!d.apipa, dns: d.dns || '', wifi: d.wifi || null, ifs: Object.fromEntries(Object.entries(d.ifs).map(([n, f]) => [n, { shutdown: f.shutdown, ip: f.ip, mask: f.mask, mode: f.mode, vlan: f.vlan, native: f.native, portfast: f.portfast, clock: f.clock, desc: f.desc, encap: f.encap, sub: f.sub, parent: f.parent, svi: f.svi, routed: f.routed, mac: f.mac, nativeTag: f.nativeTag, allowed: f.allowed || null, loop: f.loop || undefined, aclIn: f.aclIn || undefined, aclOut: f.aclOut || undefined, nat: f.nat || undefined, helper: f.helper || undefined, ospfCost: f.ospfCost || undefined, ospfArea: f.ospfArea ?? undefined, ospfPri: f.ospfPri ?? undefined, bw: f.bw || undefined, chan: f.chan || undefined, chanMode: f.chanMode || undefined, po: f.po || undefined, psec: f.psec ? JSON.parse(JSON.stringify(f.psec)) : undefined, errd: f.errd || undefined, tripped: f.tripped || undefined, bpduguard: f.bpduguard || undefined, guard: f.guard || undefined, stpCost: f.stpCost || undefined, modeSet: f.modeSet || undefined }])) })),
       cables: cables.filter(c => c.a && c.b).map(c => ({ id: c.id, type: c.type, a: c.a, b: c.b, dce: c.dce })),
       opened: [...opened], pinged: [...pinged], tried: [...tried],
     };
@@ -1638,7 +1733,7 @@ export function createNetwork(lab, opts = {}) {
       if (sd.modules) { d.modules = { ...sd.modules }; d.m = modelOf(CATALOG[d.model], d.modules); syncIfs(d); }
       if (sd.sfp) d.sfp = { ...sd.sfp };
       d.routing = !!sd.routing;
-      Object.assign(d, { x: sd.x, y: sd.y, hostname: sd.hostname, power: sd.power !== false, ip: sd.ip, mask: sd.mask, pcgw: sd.pcgw, routes: sd.routes || [], vlans: sd.vlans || d.vlans, gw: sd.gw || '', secret: sd.secret || '', acls: sd.acls || undefined, nat: sd.nat || undefined, ospfCfg: sd.ospfCfg || null, dhcpPools: sd.dhcpPools || undefined, dhcpExcl: sd.dhcpExcl || undefined, dhcpBind: sd.dhcpBind || undefined, dhcp: !!sd.dhcp, apipa: !!sd.apipa, dns: sd.dns || '', wifi: sd.wifi || d.wifi || null });
+      Object.assign(d, { x: sd.x, y: sd.y, hostname: sd.hostname, power: sd.power !== false, ip: sd.ip, mask: sd.mask, pcgw: sd.pcgw, routes: sd.routes || [], vlans: sd.vlans || d.vlans, stpPrio: sd.stpPrio || undefined, stpMode: sd.stpMode || '', pfDefault: !!sd.pfDefault, bpduDefault: !!sd.bpduDefault, gw: sd.gw || '', secret: sd.secret || '', acls: sd.acls || undefined, nat: sd.nat || undefined, ospfCfg: sd.ospfCfg || null, dhcpPools: sd.dhcpPools || undefined, dhcpExcl: sd.dhcpExcl || undefined, dhcpBind: sd.dhcpBind || undefined, dhcp: !!sd.dhcp, apipa: !!sd.apipa, dns: sd.dns || '', wifi: sd.wifi || d.wifi || null });
       for (const [n, f] of Object.entries(sd.ifs || {})) d.ifs[n] = Object.assign(d.ifs[n] || iface({}), f, { phys: false, proto: false, upSince: clock });
     }
     cables.length = 0;

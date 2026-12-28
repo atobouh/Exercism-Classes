@@ -352,6 +352,26 @@ export const SOLUTIONS = {
     net.exec('GUEST', 'ping 192.168.10.50');
   },
 
+  'srwe-05-choose-the-root'(net) {
+    console_(net, 'PC-B', 'S2');
+    ios(net, 'S2', 'configure terminal', 'spanning-tree vlan 1 root primary', 'end');
+    ios(net, 'S3', 'configure terminal', 'spanning-tree vlan 1 root secondary', 'end');
+    settle(net);
+    net.exec('PC-A', 'ping 192.168.1.11');
+  },
+
+  'field-03-guard-the-edge'(net) {
+    console_(net, 'PC-A', 'S1');
+    ios(net, 'S1', 'configure terminal', 'interface f0/1', 'spanning-tree portfast', 'spanning-tree bpduguard enable', 'end');
+    const desk = () => net.cables.find(c => [c.a, c.b].some(x => x.dev === 'S1' && x.port === 'F0/1'));
+    net.remove(desk()); net.plug('cross', 'ROGUE F0/1', 'S1 F0/1'); settle(net);
+    net.tick(1000);
+    net.remove(desk()); net.plug('straight', 'PC-A NIC', 'S1 F0/1');
+    ios(net, 'S1', 'configure terminal', 'interface f0/1', 'shutdown', 'no shutdown', 'end');
+    settle(net);
+    net.exec('PC-A', 'ping 192.168.1.50');
+  },
+
   'srwe-03-router-on-a-stick'(net) {
     net.exec('PC-ENG', 'ping 192.168.10.10'); // it fails; that is the point
     console_(net, 'LAPTOP', 'R1');
