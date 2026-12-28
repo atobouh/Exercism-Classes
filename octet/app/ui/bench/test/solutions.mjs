@@ -383,6 +383,17 @@ export const SOLUTIONS = {
     net.exec('PC-A', 'ping 192.168.50.50');
   },
 
+  'itn-16-lock-the-router-down'(net) {
+    console_(net, 'ADMIN-PC', 'R1');
+    ios(net, 'R1', 'configure terminal', 'ip domain name lab.local', 'username admin secret S3cure-pass', 'crypto key generate rsa modulus 2048', 'line vty 0 4', 'login local', 'end');
+    settle(net);
+    net.exec('ADMIN-PC', 'ssh admin@192.168.1.1');
+    net.exec('ADMIN-PC', 'S3cure-pass');
+    ios(net, 'R1', 'configure terminal', 'access-list 10 permit 192.168.1.0 0.0.0.255', 'line vty 0 4', 'transport input ssh', 'access-class 10 in', 'end');
+    net.exec('GUEST', 'ssh admin@192.168.2.1');
+    net.exec('GUEST', 'ping 192.168.2.1');
+  },
+
   'srwe-03-router-on-a-stick'(net) {
     net.exec('PC-ENG', 'ping 192.168.10.10'); // it fails; that is the point
     console_(net, 'LAPTOP', 'R1');

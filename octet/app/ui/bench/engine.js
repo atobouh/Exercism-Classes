@@ -571,7 +571,7 @@ export function createNetwork(lab, opts = {}) {
       if (d.kind === 'switch' && !d.ifs[ifn].routed) { const f = d.ifs[ifn]; d.macs[smac] = { vlan: f.mode === 'access' ? f.vlan : f.native, port: ifn }; }
     }
   }
-  const pinged = new Set(), tried = new Set();
+  const pinged = new Set(), tried = new Set(), logins = new Set();
   let icmpId = 0;
   function ping(d, dst) {
     tried.add(d.id + '>' + dst);
@@ -638,6 +638,11 @@ export function createNetwork(lab, opts = {}) {
   // Is this packet allowed on (device, interface, direction)? Null, or why not.
   // Pings are ICMP: tcp and udp entries never match them. An access list that
   // doesn't exist permits everything, as on IOS.
+  const PORTS = { ftp: 21, ssh: 22, telnet: 23, smtp: 25, domain: 53, www: 80, https: 443 };
+  function portMatch({ op, port }, got) {
+    const [a, b] = String(port).split(' ').map(x => PORTS[x] || +x);
+    return op === 'eq' ? got === a : op === 'neq' ? got !== a : op === 'gt' ? got > a : op === 'lt' ? got < a : got >= a && got <= b;
+  }
   function acl(d, n, dir, pkt) {
     const f = d.ifs && d.ifs[n]; if (!f) return null;
     const name = dir === 'in' ? f.aclIn : f.aclOut; if (!name) return null;
@@ -645,7 +650,8 @@ export function createNetwork(lab, opts = {}) {
     for (const e of a.entries) {
       const typeOk = !e.icmpType || (e.icmpType === 'echo' ? !pkt.reply : e.icmpType === 'echo-reply' ? !!pkt.reply : true);
       const proto = e.proto === 'ip' || e.proto === pkt.proto;
-      if (proto && typeOk && specMatch(e.src, pkt.src) && specMatch(e.dst, pkt.dst)) {
+      const portOk = !e.dport || !pkt.dport || portMatch(e.dport, pkt.dport);
+      if (proto && typeOk && portOk && specMatch(e.src, pkt.src) && specMatch(e.dst, pkt.dst)) {
         e.hits++;
         return e.permit ? null : { acl: name, line: e.seq, text: e.text, n, dir };
       }
@@ -1092,6 +1098,43 @@ export function createNetwork(lab, opts = {}) {
     return null;
   }
 
+  /* ---------- remote logins: Telnet and SSH ---------- */
+  const vty = d => d.vty || (d.vty = { password: '', login: '', transport: null, acl: '' });
+  const sshReady = d => !!(d.rsa >= 768 && d.domain);
+  // Try to reach the login prompt on the device that owns `dst`; `say_` speaks on the caller's screen.
+  function connect(from, dst, user, proto) {
+    const s = sess(from), say_ = t => say(from, t);
+    const refused = proto === 'ssh' ? `ssh: connect to host ${dst} port 22: Connection refused` : `Connecting To ${dst}...Could not open connection to the host, on port 23: Connect failed`;
+    const lost = proto === 'ssh' ? `ssh: connect to host ${dst} port 22: Connection timed out` : `Connecting To ${dst}...Could not open connection to the host, on port 23: Connect failed`;
+    const port = proto === 'ssh' ? 22 : 23;
+    const there = deliver(from, { src: null, dst, proto: 'tcp', dport: port, sport: 50000 });
+    flash(there.marks);
+    if (!there.ok) return say_(lost);
+    const t = D(there.last), back = deliver(t, { src: there.pkt.dst, dst: there.pkt.src, proto: 'tcp', sport: port, dport: 50000, reply: true });
+    flash(back.marks);
+    if (!back.ok) return say_(lost);
+    if (t.kind !== 'router' && t.kind !== 'switch') return say_(refused);
+    const v = vty(t);
+    if (v.transport && !v.transport.includes(proto)) return say_(refused);
+    if (proto === 'ssh' && !sshReady(t)) return say_(refused);
+    if (v.acl) { const a = (t.acls || {})[v.acl]; if (a && !a.entries.some(e => specMatch(e.src, there.pkt.src) && e.permit && !a.entries.slice(0, a.entries.indexOf(e)).some(x => !x.permit && specMatch(x.src, there.pkt.src)))) return say_(refused); }
+    const ask = { target: t.id, proto, dst, user, src: from.id };
+    if (v.login === 'local' || proto === 'ssh') { s.ask = { ...ask, step: user ? 'password' : 'username' }; }
+    else if (v.login === 'password' && v.password) s.ask = { ...ask, step: 'password' };
+    else if (v.login === 'password') return say_('Password required, but none set\n\nConnection to host lost.');
+    else return say_(`${t.hostname}>\n[Connection to ${dst} closed.]`);
+  }
+  function answer(d, s, text) {
+    const q = s.ask, t = D(q.target), v = vty(t);
+    if (q.step === 'username') { q.user = text.trim(); q.step = 'password'; return; }
+    s.ask = null;
+    const u = (t.users || {})[q.user];
+    const ok = v.login === 'local' || q.proto === 'ssh' ? !!u && u.secret === text : v.password === text;
+    if (!ok) return say(d, q.proto === 'ssh' ? 'Permission denied, please try again.' : '% Login invalid');
+    logins.add(`${q.src}>${q.proto}>${t.id}`);
+    say(d, `\n${t.hostname}${u && u.privilege === 15 ? '#' : '>'}\nLogin succeeded. The session closes again here: type on ${t.hostname} through its console.\n[Connection to ${q.dst} closed.]`, 'ok');
+  }
+
   /* ---------- the IOS command line ---------- */
   // `switchport trunk allowed vlan`: a list like 10,20,30-35, or add, remove,
   // except, all or none. `null` means every VLAN.
@@ -1201,11 +1244,41 @@ export function createNetwork(lab, opts = {}) {
   cmd('conf', 'ip default-gateway <ip>', (d, s, a) => { d.gw = a[0]; }, 'switch');
   cmd('conf', 'enable secret <word>', (d, s, a) => { d.secret = a[0]; });
   cmd('conf', 'no ip domain-lookup', () => {});
-  cmd('conf', 'service password-encryption', () => {});
+  cmd('conf', 'service password-encryption', d => { d.encrypt = true; });
   cmd('conf', 'banner motd <rest>', () => {});
-  cmd('conf', 'line console <num>', (d, s) => { s.mode = 'line'; });
-  cmd('conf', 'line vty <num> <num>', (d, s) => { s.mode = 'line'; });
-  for (const p of ['password <word>', 'login', 'logging synchronous', 'exec-timeout <num> <num>', 'transport input <word>']) cmd('line', p, () => {});
+  cmd('conf', 'line console <num>', (d, s) => { s.mode = 'line'; s.vty = false; });
+  cmd('conf', 'line vty <num> <num>', (d, s) => { s.mode = 'line'; s.vty = true; });
+  for (const p of ['logging synchronous', 'exec-timeout <num> <num>']) cmd('line', p, () => {});
+  cmd('line', 'password <word>', (d, s, a) => { if (s.vty) vty(d).password = a[0]; });
+  cmd('line', 'login', (d, s) => { if (s.vty) vty(d).login = 'password'; });
+  cmd('line', 'login local', (d, s) => { if (s.vty) vty(d).login = 'local'; });
+  cmd('line', 'no login', (d, s) => { if (s.vty) vty(d).login = ''; });
+  cmd('line', 'transport input <rest>', (d, s, a) => {
+    const w = a[0].toLowerCase().split(/\s+/); if (!w.every(x => ['ssh', 'telnet', 'all', 'none'].includes(x))) return err("% Invalid input detected at '^' marker.");
+    if (s.vty) vty(d).transport = w.includes('all') ? null : w.filter(x => x !== 'none');
+  });
+  cmd('line', 'access-class <word> in', (d, s, a) => { if (s.vty) vty(d).acl = a[0]; });
+  cmd('line', 'no access-class <word> in', (d, s) => { if (s.vty) vty(d).acl = ''; });
+  const addUser = (d, name, secret, privilege) => { d.users = d.users || {}; d.users[name] = { secret, privilege: privilege || 1 }; };
+  cmd('conf', 'username <word> secret <word>', (d, s, a) => addUser(d, a[0], a[1]));
+  cmd('conf', 'username <word> password <word>', (d, s, a) => addUser(d, a[0], a[1]));
+  cmd('conf', 'username <word> privilege <num> secret <word>', (d, s, a) => addUser(d, a[0], a[2], +a[1]));
+  cmd('conf', 'no username <word>', (d, s, a) => { if (d.users) delete d.users[a[0]]; });
+  cmd('conf', 'ip domain-name <word>', (d, s, a) => { d.domain = a[0]; });
+  cmd('conf', 'ip domain name <word>', (d, s, a) => { d.domain = a[0]; });
+  const rsa = (d, bits) => {
+    if (!d.domain) return err('% Please define a domain-name first.');
+    if (bits < 360 || bits > 4096) return err("% Invalid input detected at '^' marker.");
+    d.rsa = bits;
+    return `The name for the keys will be: ${d.hostname}.${d.domain}\n% Generating ${bits} bit RSA keys, keys will be non-exportable...[OK]${bits < 768 ? '\n% SSH needs a key of at least 768 bits.' : ''}`;
+  };
+  cmd('conf', 'crypto key generate rsa', d => rsa(d, 1024));
+  cmd('conf', 'crypto key generate rsa modulus <num>', (d, s, a) => rsa(d, +a[0]));
+  cmd('conf', 'crypto key zeroize rsa', d => { d.rsa = 0; });
+  cmd('conf', 'ip ssh version <num>', () => {});
+  cmd(EXEC, 'show ip ssh', d => sshReady(d) ? `SSH Enabled - version 2.0\nAuthentication timeout: 120 secs; Authentication retries: 3\nRSA key: ${d.rsa} bits` : 'SSH Disabled - version 2.0\n%Please create RSA keys (of at least 768 bits size) to enable SSH.');
+  cmd(EXEC, 'ssh -l <word> <ip>', (d, s, a) => connect(d, a[1], a[0], 'ssh'));
+  cmd(EXEC, 'telnet <ip>', (d, s, a) => connect(d, a[0], '', 'telnet'));
   const ifc = (d, s) => d.ifs[s.ifc];
   cmd('if', 'ip address <ip> <mask>', (d, s, a) => {
     const f = ifc(d, s);
@@ -1422,6 +1495,7 @@ export function createNetwork(lab, opts = {}) {
   }
   function prompt(devId) {
     const d = D(devId), s = sess(d), h = d.hostname;
+    if (s.ask) return s.ask.step === 'username' ? 'Username: ' : 'Password: ';
     if (d.kind === 'pc') return 'C:\\>';
     return { user: h + '>', priv: h + '#', conf: h + '(config)#', if: h + (s.range ? '(config-if-range)#' : s.ifc && s.ifc.includes('.') ? '(config-subif)#' : '(config-if)#'), vlan: h + '(config-vlan)#', line: h + '(config-line)#', ospf: h + '(config-router)#', dhcp: h + '(dhcp-config)#', acl: h + (s.aclExt ? '(config-ext-nacl)#' : '(config-std-nacl)#') }[s.mode];
   }
@@ -1443,6 +1517,7 @@ export function createNetwork(lab, opts = {}) {
   function exec(devId, line) {
     const d = D(devId); if (!d) throw new Error(`no device ${devId}`);
     const s = sess(d), pr = prompt(devId);
+    if (s.ask && !quiet) { say(d, pr + (s.ask.step === 'username' ? line : ''), 'cmd'); answer(d, s, line); emit('change'); return; }
     if (!quiet) say(d, pr + line, 'cmd');
     if (!line.trim()) return;
     s.hist.push(line);
@@ -1546,6 +1621,8 @@ export function createNetwork(lab, opts = {}) {
     if (only) { const f = d.ifs[only]; if (!f) return err('% Invalid input detected at \'^\' marker.'); return `Building configuration...\n\nCurrent configuration : ${120 + runIf(d, only, f).length} bytes\n!\n${runIf(d, only, f)}end`; }
     let o = `Building configuration...\n\nCurrent configuration : ${1200 + Object.keys(d.ifs).length * 40} bytes\n!\nversion ${d.kind === 'router' ? '17.9' : '15.2'}\n!\nhostname ${d.hostname}\n!\n${d.secret ? 'enable secret 9 $9$' + 'nhEmQVczB7dqsO$X.HsgL6x1il0RxkOSSvyQYwucySCt7qFm4v7pqCxkKM\n!\n' : ''}`;
     if (d.routing) o += 'ip routing\n!\n';
+    for (const [name, u] of Object.entries(d.users || {})) o += `username ${name}${u.privilege > 1 ? ` privilege ${u.privilege}` : ''} secret 9 $9$Lh2kQ0pXv8n1$hidden\n`;
+    if (d.domain) o += `ip domain name ${d.domain}\n`;
     if (d.kind === 'switch') { const st = `${d.stpMode ? `spanning-tree mode ${d.stpMode}\n` : ''}${d.pfDefault ? 'spanning-tree portfast default\n' : ''}${d.bpduDefault ? 'spanning-tree portfast bpduguard default\n' : ''}${Object.entries(d.stpPrio || {}).map(([v, p]) => `spanning-tree vlan ${v} priority ${p}\n`).join('')}`; if (st) o += st + '!\n'; }
     for (const [a, b] of d.dhcpExcl || []) o += `ip dhcp excluded-address ${a}${b && b !== a ? ' ' + b : ''}\n`;
     for (const [name, p] of Object.entries(d.dhcpPools || {})) o += `!\nip dhcp pool ${name}\n${p.net ? ` network ${p.net} ${p.mask}\n` : ''}${p.gw ? ` default-router ${p.gw}\n` : ''}${p.dns ? ` dns-server ${p.dns}\n` : ''}${p.domain ? ` domain-name ${p.domain}\n` : ''}`;
@@ -1560,7 +1637,8 @@ export function createNetwork(lab, opts = {}) {
       else o += `ip access-list ${a.ext ? 'extended' : 'standard'} ${name}\n` + a.entries.map(e => ` ${a.ext ? e.text : aceShow(e, false).replace(/, wildcard bits /, ' ')}\n`).join('');
     }
     if (d.gw) o += `ip default-gateway ${d.gw}\n`;
-    return o + '!\nline con 0\nline vty 0 4\n login\n!\nend';
+    const v = vty(d), pw = v.password && (d.encrypt ? `7 ${[...v.password].map(c => (c.charCodeAt(0) ^ 0x5a).toString(16).padStart(2, '0')).join('').toUpperCase()}` : v.password);
+    return o + `!\nline con 0\nline vty 0 4\n${v.acl ? ` access-class ${v.acl} in\n` : ''}${pw ? ` password ${pw}\n` : ''}${v.login === 'local' ? ' login local\n' : ' login\n'}${v.transport ? ` transport input ${v.transport.join(' ') || 'none'}\n` : ''}!\nend`;
   }
   function showEther(d) {
     const nums = [...new Set([...Object.values(d.ifs).filter(f => f.chan).map(f => f.chan), ...Object.keys(d.ifs).filter(n => n.startsWith('Port-channel')).map(n => +n.slice(12))])].sort((a, b) => a - b);
@@ -1684,8 +1762,13 @@ export function createNetwork(lab, opts = {}) {
     } else if (c === 'arp' && w[1] === '-a') {
       const rows = Object.entries(d.arp).map(([ip, e]) => `  ${ip.padEnd(22)}${dash(e.mac).toLowerCase().padEnd(22)}dynamic`);
       say(d, rows.length ? `\nInterface: ${d.ip} --- 0x3\n  Internet Address      Physical Address      Type\n${rows.join('\n')}` : 'No ARP Entries Found.');
+    } else if (c === 'ssh' || c === 'telnet') {
+      let user = '', dst = w[1] || '';
+      if (c === 'ssh' && w[1] === '-l') { user = w[2] || ''; dst = w[3] || ''; } else if (dst.includes('@')) [user, dst] = dst.split('@');
+      if (!isIp(dst) || (c === 'ssh' && !user)) return say(d, c === 'ssh' ? 'usage: ssh user@address' : 'usage: telnet address');
+      connect(d, dst, user, c);
     } else if (c === 'cls') sess(d).lines = [];
-    else if (c === 'help' || c === '?') say(d, 'ipconfig [/all | /renew | /release]   ping <address>   tracert <address>   arp -a   cls');
+    else if (c === 'help' || c === '?') say(d, 'ipconfig [/all | /renew | /release]   ping <address>   tracert <address>   arp -a   ssh user@address   telnet address   cls');
     else say(d, `'${w[0]}' is not recognized as an internal or external command,\noperable program or batch file.`);
   }
   function setPC(devId, { ip = '', mask = '', gateway = '', dhcp = false }) {
@@ -1734,6 +1817,9 @@ export function createNetwork(lab, opts = {}) {
     if (k.recovered) { const d = D(k.recovered.device), f = d.ifs[parseIf(d, k.recovered.iface)]; return !!f.psec && f.psec.hit && !f.errd && f.proto; }
     if (k.bpduguard) { const d = D(k.bpduguard.device), f = d.ifs[parseIf(d, k.bpduguard.iface)]; return !!f.bpduguard || (!!d.bpduDefault && edge(d, f)); }
     if (k.hsrp || k.vrrp) { const c = k.hsrp || k.vrrp, d = D(c.device), mine = Object.values(d.ifs).map(f => ((k.hsrp ? f.hsrp : f.vrrp) || {})[c.group || 1]).filter(Boolean); return mine.some(x => (!c.ip || x.ip === c.ip) && (!c.state || x.state === c.state) && (!c.priority || x.priority === c.priority) && (!c.preempt || x.preempt) && (!c.took || x.took)); }
+    if (k.ssh) return logins.has(`${k.ssh.from}>${k.ssh.proto || 'ssh'}>${k.ssh.to}`);
+    if (k.sshready) { const d = D(k.sshready.device), v = vty(d); return sshReady(d) && v.login === 'local' && Object.keys(d.users || {}).length > 0; }
+    if (k.sshonly) { const v = vty(D(k.sshonly.device)); return !!v.transport && v.transport.length === 1 && v.transport[0] === 'ssh' && (!k.sshonly.acl || !!v.acl); }
     if (k.stproot) { const d = D(k.stproot.device), i = d.stpInfo[k.stproot.vlan || 1]; return !!i && i.root === d; }
     if (k.stpblocked) { const d = D(k.stpblocked.device), f = d.ifs[parseIf(d, k.stpblocked.iface)]; return !!f.blk && f.proto && f.blk.has(k.stpblocked.vlan || 1); }
     if (k.errdisabled) { const d = D(k.errdisabled.device); const f = d.ifs[parseIf(d, k.errdisabled.iface)]; return !!f.errd || !!f.tripped; }
@@ -1781,9 +1867,9 @@ export function createNetwork(lab, opts = {}) {
 
   function snapshot() {
     return {
-      clock, devices: devs.map(d => ({ id: d.id, model: d.model, modules: { ...d.modules }, sfp: { ...d.sfp }, routing: d.routing, x: d.x, y: d.y, hostname: d.hostname, power: d.power, ip: d.ip, mask: d.mask, pcgw: d.pcgw, routes: d.routes, vlans: d.vlans, stpPrio: d.stpPrio || null, stpMode: d.stpMode || '', pfDefault: !!d.pfDefault, bpduDefault: !!d.bpduDefault, gw: d.gw, secret: d.secret, acls: d.acls || null, nat: d.nat || null, ospfCfg: d.ospfCfg || null, dhcpPools: d.dhcpPools || null, dhcpExcl: d.dhcpExcl || null, dhcpBind: d.dhcpBind || null, dhcp: !!d.dhcp, apipa: !!d.apipa, dns: d.dns || '', wifi: d.wifi || null, ifs: Object.fromEntries(Object.entries(d.ifs).map(([n, f]) => [n, { shutdown: f.shutdown, ip: f.ip, mask: f.mask, mode: f.mode, vlan: f.vlan, native: f.native, portfast: f.portfast, clock: f.clock, desc: f.desc, encap: f.encap, sub: f.sub, parent: f.parent, svi: f.svi, routed: f.routed, mac: f.mac, nativeTag: f.nativeTag, allowed: f.allowed || null, loop: f.loop || undefined, aclIn: f.aclIn || undefined, aclOut: f.aclOut || undefined, nat: f.nat || undefined, helper: f.helper || undefined, ospfCost: f.ospfCost || undefined, ospfArea: f.ospfArea ?? undefined, ospfPri: f.ospfPri ?? undefined, bw: f.bw || undefined, chan: f.chan || undefined, chanMode: f.chanMode || undefined, po: f.po || undefined, psec: f.psec ? JSON.parse(JSON.stringify(f.psec)) : undefined, hsrp: f.hsrp ? JSON.parse(JSON.stringify(f.hsrp)) : undefined, vrrp: f.vrrp ? JSON.parse(JSON.stringify(f.vrrp)) : undefined, errd: f.errd || undefined, tripped: f.tripped || undefined, bpduguard: f.bpduguard || undefined, guard: f.guard || undefined, stpCost: f.stpCost || undefined, modeSet: f.modeSet || undefined }])) })),
+      clock, devices: devs.map(d => ({ id: d.id, model: d.model, modules: { ...d.modules }, sfp: { ...d.sfp }, routing: d.routing, x: d.x, y: d.y, hostname: d.hostname, power: d.power, ip: d.ip, mask: d.mask, pcgw: d.pcgw, routes: d.routes, vlans: d.vlans, stpPrio: d.stpPrio || null, stpMode: d.stpMode || '', pfDefault: !!d.pfDefault, bpduDefault: !!d.bpduDefault, gw: d.gw, secret: d.secret, users: d.users || null, domain: d.domain || '', rsa: d.rsa || 0, vty: d.vty || null, encrypt: !!d.encrypt, acls: d.acls || null, nat: d.nat || null, ospfCfg: d.ospfCfg || null, dhcpPools: d.dhcpPools || null, dhcpExcl: d.dhcpExcl || null, dhcpBind: d.dhcpBind || null, dhcp: !!d.dhcp, apipa: !!d.apipa, dns: d.dns || '', wifi: d.wifi || null, ifs: Object.fromEntries(Object.entries(d.ifs).map(([n, f]) => [n, { shutdown: f.shutdown, ip: f.ip, mask: f.mask, mode: f.mode, vlan: f.vlan, native: f.native, portfast: f.portfast, clock: f.clock, desc: f.desc, encap: f.encap, sub: f.sub, parent: f.parent, svi: f.svi, routed: f.routed, mac: f.mac, nativeTag: f.nativeTag, allowed: f.allowed || null, loop: f.loop || undefined, aclIn: f.aclIn || undefined, aclOut: f.aclOut || undefined, nat: f.nat || undefined, helper: f.helper || undefined, ospfCost: f.ospfCost || undefined, ospfArea: f.ospfArea ?? undefined, ospfPri: f.ospfPri ?? undefined, bw: f.bw || undefined, chan: f.chan || undefined, chanMode: f.chanMode || undefined, po: f.po || undefined, psec: f.psec ? JSON.parse(JSON.stringify(f.psec)) : undefined, hsrp: f.hsrp ? JSON.parse(JSON.stringify(f.hsrp)) : undefined, vrrp: f.vrrp ? JSON.parse(JSON.stringify(f.vrrp)) : undefined, errd: f.errd || undefined, tripped: f.tripped || undefined, bpduguard: f.bpduguard || undefined, guard: f.guard || undefined, stpCost: f.stpCost || undefined, modeSet: f.modeSet || undefined }])) })),
       cables: cables.filter(c => c.a && c.b).map(c => ({ id: c.id, type: c.type, a: c.a, b: c.b, dce: c.dce })),
-      opened: [...opened], pinged: [...pinged], tried: [...tried],
+      opened: [...opened], pinged: [...pinged], tried: [...tried], logins: [...logins],
     };
   }
   function restore(s) {
@@ -1794,12 +1880,12 @@ export function createNetwork(lab, opts = {}) {
       if (sd.modules) { d.modules = { ...sd.modules }; d.m = modelOf(CATALOG[d.model], d.modules); syncIfs(d); }
       if (sd.sfp) d.sfp = { ...sd.sfp };
       d.routing = !!sd.routing;
-      Object.assign(d, { x: sd.x, y: sd.y, hostname: sd.hostname, power: sd.power !== false, ip: sd.ip, mask: sd.mask, pcgw: sd.pcgw, routes: sd.routes || [], vlans: sd.vlans || d.vlans, stpPrio: sd.stpPrio || undefined, stpMode: sd.stpMode || '', pfDefault: !!sd.pfDefault, bpduDefault: !!sd.bpduDefault, gw: sd.gw || '', secret: sd.secret || '', acls: sd.acls || undefined, nat: sd.nat || undefined, ospfCfg: sd.ospfCfg || null, dhcpPools: sd.dhcpPools || undefined, dhcpExcl: sd.dhcpExcl || undefined, dhcpBind: sd.dhcpBind || undefined, dhcp: !!sd.dhcp, apipa: !!sd.apipa, dns: sd.dns || '', wifi: sd.wifi || d.wifi || null });
+      Object.assign(d, { x: sd.x, y: sd.y, hostname: sd.hostname, power: sd.power !== false, ip: sd.ip, mask: sd.mask, pcgw: sd.pcgw, routes: sd.routes || [], vlans: sd.vlans || d.vlans, stpPrio: sd.stpPrio || undefined, stpMode: sd.stpMode || '', pfDefault: !!sd.pfDefault, bpduDefault: !!sd.bpduDefault, gw: sd.gw || '', secret: sd.secret || '', users: sd.users || undefined, domain: sd.domain || '', rsa: sd.rsa || 0, vty: sd.vty || undefined, encrypt: !!sd.encrypt, acls: sd.acls || undefined, nat: sd.nat || undefined, ospfCfg: sd.ospfCfg || null, dhcpPools: sd.dhcpPools || undefined, dhcpExcl: sd.dhcpExcl || undefined, dhcpBind: sd.dhcpBind || undefined, dhcp: !!sd.dhcp, apipa: !!sd.apipa, dns: sd.dns || '', wifi: sd.wifi || d.wifi || null });
       for (const [n, f] of Object.entries(sd.ifs || {})) d.ifs[n] = Object.assign(d.ifs[n] || iface({}), f, { phys: false, proto: false, upSince: clock });
     }
     cables.length = 0;
     for (const c of s.cables || []) try { plug(c.type, c.a, c.b, { id: c.id, dce: c.dce }); } catch { /* a port that no longer exists */ }
-    (s.opened || []).forEach(x => opened.add(x)); (s.pinged || []).forEach(x => pinged.add(x)); (s.tried || []).forEach(x => tried.add(x));
+    (s.opened || []).forEach(x => opened.add(x)); (s.pinged || []).forEach(x => pinged.add(x)); (s.tried || []).forEach(x => tried.add(x)); (s.logins || []).forEach(x => logins.add(x));
     evalLinks(); emit('change');
   }
 

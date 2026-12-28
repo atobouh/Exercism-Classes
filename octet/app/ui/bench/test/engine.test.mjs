@@ -518,4 +518,25 @@ const last = (net, dev) => net.session(dev).lines.slice(-1)[0].text;
   run(net, 'R1', ['conf t', 'int g0/0/0', 'no shutdown', 'end']); net.tick(40000); net.tick(5000);
   assert.match(brief('R1'), /Active\s+local/, 'preempt takes the role back');
 }
+{ // remote logins: SSH needs keys and a user, passwords are never echoed, access-class refuses
+  const net = createNetwork({
+    booted: true,
+    devices: [{ id: 'R1', model: 'ISR4321', config: 'interface g0/0/0\n ip address 10.0.0.1 255.255.255.0\n no shutdown' }, { id: 'A', model: 'PC', ip: '10.0.0.10', mask: '255.255.255.0' }],
+    cables: [{ a: 'A NIC', b: 'R1 G0/0/0' }], tasks: [],
+  });
+  const a = line => { run(net, 'A', [line]); return net.session('A').lines.slice(-2).map(l => l.text).join('\n'); };
+  assert.match(a('ssh bob@10.0.0.1'), /Connection refused/);
+  run(net, 'R1', ['enable', 'conf t', 'crypto key generate rsa']);
+  assert.match(last(net, 'R1'), /define a domain-name/);
+  run(net, 'R1', ['ip domain name x.lab', 'crypto key generate rsa', 'username bob secret Pa55word', 'line vty 0 4', 'login local', 'end']);
+  run(net, 'A', ['ssh bob@10.0.0.1']);
+  assert.equal(net.prompt('A'), 'Password: ');
+  run(net, 'A', ['wrong']);
+  assert.match(last(net, 'A'), /Permission denied/);
+  run(net, 'A', ['ssh bob@10.0.0.1', 'Pa55word']);
+  assert.match(last(net, 'A'), /Login succeeded/);
+  assert.ok(!net.session('A').lines.some(l => l.text.includes('Pa55word')), 'the password is not echoed');
+  run(net, 'R1', ['conf t', 'access-list 5 deny 10.0.0.10', 'access-list 5 permit any', 'line vty 0 4', 'access-class 5 in', 'end']);
+  assert.match(a('ssh bob@10.0.0.1'), /Connection refused/);
+}
 console.log('engine: all checks passed');

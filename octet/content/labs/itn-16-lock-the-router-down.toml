@@ -1,0 +1,90 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "itn-16-lock-the-router-down"
+title = "Lock the router down"
+summary = "Replace an open door with a named user over SSH, then allow it from one machine only."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4321"
+x = -80
+y = -320
+config = """
+interface g0/0/0
+ ip address 192.168.1.1 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 192.168.2.1 255.255.255.0
+ no shutdown
+"""
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -80
+y = -80
+config = """
+interface fa0/1
+ spanning-tree portfast
+interface fa0/2
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "ADMIN-PC"
+model = "PC"
+x = -400
+y = 200
+ip = "192.168.1.10"
+mask = "255.255.255.0"
+gateway = "192.168.1.1"
+
+[[device]]
+id = "GUEST"
+model = "PC"
+x = 260
+y = 200
+ip = "192.168.2.10"
+mask = "255.255.255.0"
+gateway = "192.168.2.1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/0"
+b = "S1 G0/1"
+
+[[cable]]
+type = "straight"
+a = "ADMIN-PC NIC"
+b = "S1 F0/1"
+
+[[cable]]
+type = "straight"
+a = "GUEST NIC"
+b = "R1 G0/0/1"
+
+[[task]]
+text = "Console into R1 from ADMIN-PC."
+hint = "ADMIN-PC COM1 to R1 CONSOLE."
+check = { console = "R1" }
+
+[[task]]
+text = "Give R1 what SSH needs: a domain name, a local user `admin`, and an RSA key of at least 768 bits. Make the vty lines use local users."
+hint = "`ip domain name lab.local`, `username admin secret S3cure-pass`, `crypto key generate rsa modulus 2048`, then `line vty 0 4` and `login local`."
+check = { sshready = { device = "R1" } }
+
+[[task]]
+text = "From ADMIN-PC, log in with `ssh admin@192.168.1.1`."
+hint = "Type the password when asked. It is not shown as you type."
+check = { ssh = { from = "ADMIN-PC", to = "R1" } }
+
+[[task]]
+text = "Refuse Telnet: allow only SSH on the vty lines. Then allow only the `192.168.1.0/24` network in, with an access list."
+hint = "`transport input ssh`, `access-list 10 permit 192.168.1.0 0.0.0.255`, and on the vty lines `access-class 10 in`."
+check = { sshonly = { device = "R1", acl = true } }
+
+[[task]]
+text = "Prove the guest is shut out: from GUEST, try `ssh admin@192.168.2.1`."
+hint = "First ping 192.168.2.1 from GUEST: the router is reachable, but it refuses the login."
+check = { pinged = { from = "GUEST", to = "192.168.2.1" } }
