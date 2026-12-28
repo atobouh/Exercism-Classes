@@ -1,0 +1,131 @@
+# A bench lab. See app/ui/bench/README.md for the format.
+format = 1
+id = "field-06-a-gateway-that-survives"
+title = "A gateway that survives"
+summary = "Two routers, one virtual gateway. Set up HSRP, then take the active router away and keep talking."
+booted = true
+
+[[device]]
+id = "R1"
+model = "ISR4321"
+x = -340
+y = -200
+config = """
+interface g0/0/0
+ ip address 192.168.1.2 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 192.168.50.2 255.255.255.0
+ no shutdown
+ standby 2 ip 192.168.50.1 
+ standby 2 priority 110
+ standby 2 preempt
+"""
+
+[[device]]
+id = "R2"
+model = "ISR4321"
+x = 260
+y = -200
+config = """
+interface g0/0/0
+ ip address 192.168.1.3 255.255.255.0
+ no shutdown
+interface g0/0/1
+ ip address 192.168.50.3 255.255.255.0
+ no shutdown
+ standby 2 ip 192.168.50.1
+"""
+
+[[device]]
+id = "S1"
+model = "WS-C2960+24TC-L"
+x = -40
+y = -20
+config = """
+interface fa0/1
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "S2"
+model = "WS-C2960+24TC-L"
+x = -40
+y = -400
+config = """
+interface fa0/1
+ spanning-tree portfast
+"""
+
+[[device]]
+id = "PC-A"
+model = "PC"
+x = -40
+y = 200
+ip = "192.168.1.10"
+mask = "255.255.255.0"
+gateway = "192.168.1.1"
+
+[[device]]
+id = "SERVER"
+model = "Server"
+x = 360
+y = -400
+ip = "192.168.50.50"
+mask = "255.255.255.0"
+gateway = "192.168.50.1"
+
+[[cable]]
+type = "straight"
+a = "PC-A NIC"
+b = "S1 F0/1"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/0"
+b = "S1 G0/1"
+
+[[cable]]
+type = "straight"
+a = "R2 G0/0/0"
+b = "S1 G0/2"
+
+[[cable]]
+type = "straight"
+a = "R1 G0/0/1"
+b = "S2 G0/1"
+
+[[cable]]
+type = "straight"
+a = "R2 G0/0/1"
+b = "S2 G0/2"
+
+[[cable]]
+type = "straight"
+a = "SERVER NIC"
+b = "S2 F0/1"
+
+[[task]]
+text = "PC-A uses `192.168.1.1` as its gateway, and no router owns it yet. Console into R1."
+hint = "Plug a console cable from PC-A COM1 into R1 CONSOLE."
+check = { console = "R1" }
+
+[[task]]
+text = "On R1 `G0/0/0`, set up HSRP group **1** with virtual address `192.168.1.1`, priority **110**, and preempt."
+hint = "`standby 1 ip 192.168.1.1`, `standby 1 priority 110`, `standby 1 preempt`."
+check = { hsrp = { device = "R1", group = 1, ip = "192.168.1.1", priority = 110, preempt = true } }
+
+[[task]]
+text = "Put R2 in the same group with the default priority. `show standby brief` should show it as **Standby**."
+hint = "Same group number, same virtual address."
+check = { hsrp = { device = "R2", group = 1, ip = "192.168.1.1" } }
+
+[[task]]
+text = "From PC-A, `ping 192.168.50.50` and check `arp -a`: the gateway has a virtual MAC ending `0c07.ac01`."
+hint = "The virtual MAC belongs to the group, not to either router."
+check = { pinged = { from = "PC-A", to = "192.168.50.50" } }
+
+[[task]]
+text = "Now lose R1: shut down its `G0/0/0`. R2 takes over."
+hint = "On R1: `interface g0/0/0`, `shutdown`. Then ping again from PC-A."
+check = { hsrp = { device = "R2", group = 1, took = true } }

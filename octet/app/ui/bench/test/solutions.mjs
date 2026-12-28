@@ -372,6 +372,17 @@ export const SOLUTIONS = {
     net.exec('PC-A', 'ping 192.168.1.50');
   },
 
+  'field-06-a-gateway-that-survives'(net) {
+    console_(net, 'PC-A', 'R1');
+    ios(net, 'R1', 'configure terminal', 'interface g0/0/0', 'standby 1 ip 192.168.1.1', 'standby 1 priority 110', 'standby 1 preempt', 'end');
+    ios(net, 'R2', 'configure terminal', 'interface g0/0/0', 'standby 1 ip 192.168.1.1', 'end');
+    settle(net);
+    net.exec('PC-A', 'ping 192.168.50.50');
+    ios(net, 'R1', 'configure terminal', 'interface g0/0/0', 'shutdown', 'end');
+    settle(net);
+    net.exec('PC-A', 'ping 192.168.50.50');
+  },
+
   'srwe-03-router-on-a-stick'(net) {
     net.exec('PC-ENG', 'ping 192.168.10.10'); // it fails; that is the point
     console_(net, 'LAPTOP', 'R1');

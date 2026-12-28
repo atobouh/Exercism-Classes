@@ -499,4 +499,23 @@ const last = (net, dev) => net.session(dev).lines.slice(-1)[0].text;
   run(net, 'S1', ['enable', 'conf t', 'int g0/2', 'spanning-tree guard root', 'end']); net.tick(40000);
   assert.match(stp('S1', 10), /Gi0\/2\s+Desg BLK\*.*ROOT_Inc/);
 }
+{ // HSRP: one virtual gateway, a failover that keeps pings working, and preemption
+  const r = (id, ip, extra = '') => ({ id, model: 'ISR4321', config: `interface g0/0/0\n ip address ${ip} 255.255.255.0\n no shutdown\n standby 1 ip 10.0.0.1${extra}` });
+  const net = createNetwork({
+    booted: true,
+    devices: [r('R1', '10.0.0.2', '\n standby 1 priority 110\n standby 1 preempt'), r('R2', '10.0.0.3'), { id: 'S1', model: 'WS-C2960+24TC-L', config: 'interface fa0/1\n spanning-tree portfast' }, { id: 'A', model: 'PC', ip: '10.0.0.10', mask: '255.255.255.0' }],
+    cables: [{ a: 'R1 G0/0/0', b: 'S1 G0/1' }, { a: 'R2 G0/0/0', b: 'S1 G0/2' }, { a: 'A NIC', b: 'S1 F0/1' }], tasks: [],
+  });
+  const brief = d => { run(net, d, ['enable', 'show standby brief']); return last(net, d); };
+  net.tick(5000);
+  assert.match(brief('R1'), /110 P Active\s+local\s+10\.0\.0\.3/);
+  assert.match(brief('R2'), /Standby\s+10\.0\.0\.2\s+local/);
+  const ping = () => { run(net, 'A', ['ping 10.0.0.1']); return last(net, 'A'); };
+  assert.match(ping(), /Reply from 10\.0\.0\.1|Received = [1-4]/);
+  run(net, 'R1', ['conf t', 'int g0/0/0', 'shutdown', 'end']); net.tick(5000);
+  assert.match(brief('R2'), /Active\s+local/);
+  assert.match(ping(), /Reply from 10\.0\.0\.1|Received = [1-4]/);
+  run(net, 'R1', ['conf t', 'int g0/0/0', 'no shutdown', 'end']); net.tick(40000); net.tick(5000);
+  assert.match(brief('R1'), /Active\s+local/, 'preempt takes the role back');
+}
 console.log('engine: all checks passed');

@@ -457,6 +457,44 @@ export function createNetwork(lab, opts = {}) {
   // The edges from the sender to edge `i`, in order.
   const chainTo = (edges, i) => { const out = []; for (; i >= 0; i = edges[i].parent) out.unshift(edges[i]); return out; };
 
+  /* ---------- first hop redundancy: HSRP and VRRP ---------- */
+  const groupsOn = f => [...Object.entries(f.hsrp || {}).map(([g, c]) => ['hsrp', +g, c]), ...Object.entries(f.vrrp || {}).map(([g, c]) => ['vrrp', +g, c])];
+  const vmac = (kind, g) => kind === 'hsrp' ? `0000.0c07.ac${g.toString(16).padStart(2, '0').slice(-2)}` : `0000.5e00.01${g.toString(16).padStart(2, '0').slice(-2)}`;
+  // the virtual address (device, interface) currently speaks for
+  const vips = (d, n) => groupsOn(d.ifs[n] || {}).filter(([, , c]) => c.ip && (c.state === 'Active' || c.state === 'Master')).map(([kind, g, c]) => ({ n, ip: c.ip, mac: vmac(kind, g) }));
+  const priorityOf = (d, c) => Math.max(0, (c.priority ?? 100) - (c.track || []).reduce((sum, [t, by]) => { const f = d.ifs[t]; return sum + (f && f.proto && !f.shutdown ? 0 : by); }, 0));
+  function fhrp(quietly) {
+    const all = [];
+    for (const d of devs) for (const [n, f] of Object.entries(d.ifs)) for (const [kind, g, c] of groupsOn(f)) {
+      if (c.ip && isOn(d) && f.proto && !f.shutdown && f.ip) all.push({ d, n, f, kind, g, c });
+      else if (c.state !== 'Init') c.state = 'Init';
+    }
+    const done = new Set();
+    for (const first of all) {
+      if (done.has(first)) continue;
+      const heard = sandbox(() => walk(first.d.id, first.n).ends);
+      const group = all.filter(x => x.kind === first.kind && x.g === first.g && x.c.ip === first.c.ip && (x === first || heard.some(e => e.dev === x.d.id && e.n === x.n)));
+      group.forEach(x => done.add(x));
+      const rank = x => [priorityOf(x.d, x.c), ipn(x.f.ip)];
+      const better = (x, y) => { const [a, b] = rank(x), [c, e] = rank(y); return c - a || e - b; };
+      const sorted = [...group].sort(better);
+      const [up, down] = first.kind === 'hsrp' ? ['Active', 'Standby'] : ['Master', 'Backup'];
+      let active = sorted.find(x => x.c.state === up);
+      const top = sorted[0];
+      const preempts = x => x.kind === 'vrrp' ? x.c.preempt !== false : !!x.c.preempt;
+      if (!active || (top !== active && preempts(top) && priorityOf(top.d, top.c) > priorityOf(active.d, active.c))) active = top;
+      const standby = sorted.find(x => x !== active);
+      for (const x of group) {
+        const state = x === active ? up : x === standby ? down : first.kind === 'hsrp' ? 'Listen' : 'Backup';
+        if (x.c.state === state) continue;
+        if (state === up && x.c.state === down) x.c.took = true;
+        if (!quietly && x.c.state) log(x.d, x.kind === 'hsrp' ? `%HSRP-5-STATECHANGE: ${x.n} Grp ${x.g} state ${x.c.state} -> ${state}` : `%VRRP-6-STATECHANGE: ${x.n} Grp ${x.g} state ${x.c.state} -> ${state}`);
+        x.c.state = state;
+      }
+      for (const x of group) { x.c.activeIp = x === active ? 'local' : active.f.ip; x.c.standbyIp = !standby ? 'unknown' : x === standby ? 'local' : standby.f.ip; }
+    }
+  }
+
   /* ---------- layer 3 ---------- */
   // An end device's network card: FastEthernet0, or its own (a Wi-Fi card, say).
   const nicOf = d => d.m.nic || 'FastEthernet0';
@@ -465,7 +503,7 @@ export function createNetwork(lab, opts = {}) {
     if (d.kind === 'pc' || d.kind === 'ap') return d.ip ? [{ n: nicOf(d), ip: d.ip, mask: d.mask, up: !!(pcIf(d) && pcIf(d).proto) }] : [];
     return Object.entries(d.ifs).filter(([, f]) => f.ip).map(([n, f]) => ({ n, ip: f.ip, mask: f.mask, up: f.proto && !f.shutdown }));
   }
-  function owner(ip) { for (const d of devs) for (const a of ipsOf(d)) if (a.ip === ip) return { dev: d, a }; return null; }
+  function owner(ip) { for (const d of devs) for (const a of ipsOf(d)) if (a.ip === ip) return { dev: d, a }; for (const d of devs) for (const n of Object.keys(d.ifs)) if (vips(d, n).some(v => v.ip === ip)) return { dev: d, a: { n, ip } }; return null; }
   const routes = d => d.kind === 'router' || d.routing;
   // Static routes (distance 1) and OSPF (110): the longest match wins, then the lower distance.
   function candidates(d, dst) {
@@ -494,10 +532,10 @@ export function createNetwork(lab, opts = {}) {
     return null;
   }
   function macOf(d, n) { return d.kind === 'pc' || d.kind === 'ap' ? pcIf(d).mac : (d.ifs[n].sub ? d.ifs[d.ifs[n].parent].mac : d.ifs[n].mac); }
-  const mine = (d, ip) => ipsOf(d).some(a => a.ip === ip && a.up);
+  const mine = (d, ip) => ipsOf(d).some(a => a.ip === ip && a.up) || Object.keys(d.ifs).some(n => vips(d, n).some(v => v.ip === ip));
   // Does (device, interface) answer ARP for `ip`? Its own addresses, and the
   // addresses NAT hands out on an outside interface.
-  const answers = (d, n, ip) => isOn(d) && (ipsOf(d).some(a => a.n === n && a.ip === ip && a.up) || natOwns(d, n, ip));
+  const answers = (d, n, ip) => isOn(d) && (ipsOf(d).some(a => a.n === n && a.ip === ip && a.up) || natOwns(d, n, ip) || vips(d, n).some(v => v.ip === ip));
 
   // A packet ({ src, dst, proto, id }) from `d`, hop by hop. `inN` is the
   // interface it arrived on (none when `d` sends it). ACLs and NAT act as on
@@ -522,7 +560,7 @@ export function createNetwork(lab, opts = {}) {
     marks.push(...seg.path);
     if (!hit) return { ok: false, why: 'arp', marks, at: d.id, n: r.n, pkt };
     const nd = D(hit.dev);
-    d.arp[r.nh] = { mac: macOf(nd, hit.n), n: r.n };
+    d.arp[r.nh] = { mac: (vips(nd, hit.n).find(v => v.ip === r.nh) || {}).mac || macOf(nd, hit.n), n: r.n };
     learn(seg.path, d, r.n);
     return deliver(nd, pkt, inN ? ttl - 1 : ttl, marks, hit.n);
   }
@@ -1178,6 +1216,25 @@ export function createNetwork(lab, opts = {}) {
     for (const [n, g] of Object.entries(d.ifs)) if (n !== s.ifc && g.ip && sameNet(g.ip, a[0], g.mask)) return err(`% ${netOf(a[0], a[1])} overlaps with ${n}`);
     f.ip = a[0]; f.mask = a[1];
   });
+  const fh = (d, s, kind, g) => { const f = ifc(d, s); f[kind] = f[kind] || {}; return f[kind][g] || (f[kind][g] = { ip: '', priority: 100, track: [] }); };
+  cmd('if', 'standby version <num>', () => {}, 'routing');
+  for (const [word, kind] of [['standby', 'hsrp'], ['vrrp', 'vrrp']]) {
+    cmd('if', `${word} <num> ip <ip>`, (d, s, a) => { const f = ifc(d, s); if (!f.ip) return err('% Warning: configure an IP address on the interface first.'); if (!sameNet(f.ip, a[1], f.mask)) return err(`% Warning: address is not within a subnet on this interface`); if (a[1] === f.ip) return err(`% Address cannot equal interface address`); fh(d, s, kind, +a[0]).ip = a[1]; }, 'routing');
+    cmd('if', `${word} <num> priority <num>`, (d, s, a) => { fh(d, s, kind, +a[0]).priority = +a[1]; }, 'routing');
+    cmd('if', `${word} <num> preempt`, (d, s, a) => { fh(d, s, kind, +a[0]).preempt = true; }, 'routing');
+    cmd('if', `no ${word} <num> preempt`, (d, s, a) => { fh(d, s, kind, +a[0]).preempt = false; }, 'routing');
+    cmd('if', `no ${word} <num>`, (d, s, a) => { const f = ifc(d, s); if (f[kind]) delete f[kind][+a[0]]; }, 'routing');
+  }
+  const track = (d, s, a, by) => { const c = fh(d, s, 'hsrp', +a[0]); c.track = [...c.track.filter(t => t[0] !== a[1]), [a[1], by]]; };
+  cmd('if', 'standby <num> track <if>', (d, s, a) => track(d, s, a, 10), 'routing');
+  cmd('if', 'standby <num> track <if> decrement <num>', (d, s, a) => track(d, s, a, +a[2]), 'routing');
+  const members = (d, kind) => Object.entries(d.ifs).sort((a, b) => natural(a[0], b[0])).flatMap(([n, f]) => Object.entries(f[kind] || {}).map(([g, c]) => ({ n, g: +g, c })));
+  const showStandbyBrief = d => '                     P indicates configured to preempt.\n                     |\nInterface   Grp  Pri P State   Active          Standby         Virtual IP\n' + members(d, 'hsrp').map(({ n, g, c }) => `${short(n).padEnd(12)}${String(g).padEnd(5)}${String(priorityOf(d, c)).padEnd(4)}${c.preempt ? 'P' : ' '} ${(c.state || 'Init').padEnd(8)}${(c.activeIp || 'unknown').padEnd(16)}${(c.standbyIp || 'unknown').padEnd(16)}${c.ip}`).join('\n');
+  const showStandby = d => members(d, 'hsrp').map(({ n, g, c }) => `${n} - Group ${g}\n  State is ${c.state || 'Init'}\n  Virtual IP address is ${c.ip}\n  Active virtual MAC address is ${vmac('hsrp', g)}\n  Preemption ${c.preempt ? 'enabled' : 'disabled'}\n  Active router is ${c.activeIp || 'unknown'}\n  Standby router is ${c.standbyIp || 'unknown'}\n  Priority ${priorityOf(d, c)} (configured ${c.priority})${c.track.map(([t, by]) => `\n    Track interface ${t} decrement ${by}`).join('')}`).join('\n');
+  const showVrrpBrief = d => 'Interface          Grp Pri Time  Own Pre State   Master addr     Group addr\n' + members(d, 'vrrp').map(({ n, g, c }) => `${short(n).padEnd(19)}${String(g).padEnd(4)}${String(priorityOf(d, c)).padEnd(4)}3609      ${c.preempt === false ? ' ' : 'Y'}  ${(c.state || 'Init').padEnd(8)}${(c.activeIp === 'local' ? d.ifs[n].ip : c.activeIp || 'unknown').padEnd(16)}${c.ip}`).join('\n');
+  cmd(EXEC, 'show standby', showStandby, 'routing');
+  cmd(EXEC, 'show standby brief', showStandbyBrief, 'routing');
+  cmd(EXEC, 'show vrrp brief', showVrrpBrief, 'routing');
   cmd('if', 'no ip address', (d, s) => { const f = ifc(d, s); f.ip = ''; f.mask = ''; });
   cmd('if', 'shutdown', (d, s) => { const f = ifc(d, s); f.errd = false; if (f.psec) f.psec.macs = f.psec.macs.filter(m => m.type !== 'SecureDynamic'); if (!f.shutdown) { f.shutdown = true; later.push({ at: clock + 300, fn: () => log(d, `%LINK-5-CHANGED: Interface ${s.ifc}, changed state to administratively down`) }); } });
   cmd('if', 'no shutdown', (d, s) => { const f = ifc(d, s); if (f.shutdown) { f.shutdown = false; f.wasShut = true; } });
@@ -1410,7 +1467,7 @@ export function createNetwork(lab, opts = {}) {
       for (const f of Object.values(d.ifs)) if (f.chan === +s.ifc.slice(12)) { for (const k of [...SHARED, 'modeSet']) f[k] = po[k]; if (f.shutdown !== po.shutdown && /shutdown/.test(m.c.w.join(' '))) { f.shutdown = po.shutdown; if (!po.shutdown) f.wasShut = true; } }
     }
     if (r && r.err) say(d, r.err, 'err'); else if (r && !quiet) say(d, r);
-    evalLinks(); emit('change');
+    evalLinks(); if (anyFhrp()) fhrp(); emit('change');
   }
   function configure(devId, text) { // apply a starting config without noise
     const d = D(devId); if (d.kind === 'pc') return;
@@ -1473,6 +1530,7 @@ export function createNetwork(lab, opts = {}) {
     else if (d.kind === 'switch' && !f.svi) { if (f.mode === 'trunk') { if (f.native !== 1) o += ` switchport trunk native vlan ${f.native}\n`; if (f.allowed) o += ` switchport trunk allowed vlan ${vlanText(f.allowed)}\n`; o += ' switchport mode trunk\n'; } else { if (f.vlan !== 1) o += ` switchport access vlan ${f.vlan}\n`; if (f.vlan !== 1 || f.portfast || f.modeSet) o += ' switchport mode access\n'; } if (f.psec) { const p = f.psec; if (p.max !== 1) o += ` switchport port-security maximum ${p.max}\n`; if (p.violation !== 'shutdown') o += ` switchport port-security violation ${p.violation}\n`; if (p.sticky) o += ' switchport port-security mac-address sticky\n'; for (const m of p.macs) if (m.type !== 'SecureDynamic') o += ` switchport port-security mac-address ${m.type === 'SecureSticky' ? 'sticky ' : ''}${m.mac}\n`; if (p.on) o += ' switchport port-security\n'; } if (f.chan) o += ` channel-group ${f.chan} mode ${f.chanMode}\n`; if (f.portfast) o += ' spanning-tree portfast\n'; if (f.bpduguard) o += ' spanning-tree bpduguard enable\n'; if (f.guard) o += ` spanning-tree guard ${f.guard}\n`; if (f.stpCost) o += ` spanning-tree cost ${f.stpCost}\n`; }
     o += f.ip ? ` ip address ${f.ip} ${f.mask}\n` : (d.kind === 'router' || f.svi || f.routed ? ' no ip address\n' : '');
     if (f.helper) o += ` ip helper-address ${f.helper}\n`;
+    for (const [word, kind] of [['standby', 'hsrp'], ['vrrp', 'vrrp']]) for (const [g, c] of Object.entries(f[kind] || {})) o += `${c.ip ? ` ${word} ${g} ip ${c.ip}\n` : ''}${c.priority !== 100 ? ` ${word} ${g} priority ${c.priority}\n` : ''}${c.preempt ? ` ${word} ${g} preempt\n` : ''}${(c.track || []).map(([t, by]) => ` ${word} ${g} track ${t} decrement ${by}\n`).join('')}`;
     if (f.aclIn) o += ` ip access-group ${f.aclIn} in\n`;
     if (f.aclOut) o += ` ip access-group ${f.aclOut} out\n`;
     if (f.nat) o += ` ip nat ${f.nat}\n`;
@@ -1675,6 +1733,7 @@ export function createNetwork(lab, opts = {}) {
     if (k.violation) { const d = D(k.violation.device), p = d.ifs[parseIf(d, k.violation.iface)].psec; return !!p && p.hit; }
     if (k.recovered) { const d = D(k.recovered.device), f = d.ifs[parseIf(d, k.recovered.iface)]; return !!f.psec && f.psec.hit && !f.errd && f.proto; }
     if (k.bpduguard) { const d = D(k.bpduguard.device), f = d.ifs[parseIf(d, k.bpduguard.iface)]; return !!f.bpduguard || (!!d.bpduDefault && edge(d, f)); }
+    if (k.hsrp || k.vrrp) { const c = k.hsrp || k.vrrp, d = D(c.device), mine = Object.values(d.ifs).map(f => ((k.hsrp ? f.hsrp : f.vrrp) || {})[c.group || 1]).filter(Boolean); return mine.some(x => (!c.ip || x.ip === c.ip) && (!c.state || x.state === c.state) && (!c.priority || x.priority === c.priority) && (!c.preempt || x.preempt) && (!c.took || x.took)); }
     if (k.stproot) { const d = D(k.stproot.device), i = d.stpInfo[k.stproot.vlan || 1]; return !!i && i.root === d; }
     if (k.stpblocked) { const d = D(k.stpblocked.device), f = d.ifs[parseIf(d, k.stpblocked.iface)]; return !!f.blk && f.proto && f.blk.has(k.stpblocked.vlan || 1); }
     if (k.errdisabled) { const d = D(k.errdisabled.device); const f = d.ifs[parseIf(d, k.errdisabled.iface)]; return !!f.errd || !!f.tripped; }
@@ -1699,16 +1758,18 @@ export function createNetwork(lab, opts = {}) {
     for (const d of devs) d.boot = 0;
     quiet = true; evalLinks(); later.length = 0; quiet = false;
     for (const d of devs) for (const f of Object.values(d.ifs)) if (f.phys || f.proto) f.upSince = -STP_FORWARD;
-    quiet = true; evalLinks(); ospfRun(true); for (const d of devs) if (d.dhcp) dhcpGet(d, true); quiet = false;
+    quiet = true; evalLinks(); fhrp(true); ospfRun(true); for (const d of devs) if (d.dhcp) dhcpGet(d, true); quiet = false;
   }
 
   let protoAt = -1e9;
+  function anyFhrp() { return devs.some(d => Object.values(d.ifs).some(f => f.hsrp || f.vrrp)); }
   function tick(ms) {
     clock += ms;
     for (let i = later.length - 1; i >= 0; i--) if (later[i].at <= clock) { const f = later[i].fn; later.splice(i, 1); f(); }
     evalLinks();
     if (clock - protoAt >= 500) {
       protoAt = clock;
+      if (anyFhrp()) fhrp();
       const before = JSON.stringify(devs.map(d => d.ospf ? d.ospf.nbrs.map(n => n.state) : 0));
       ospfRun();
       let changed = before !== JSON.stringify(devs.map(d => d.ospf ? d.ospf.nbrs.map(n => n.state) : 0));
@@ -1720,7 +1781,7 @@ export function createNetwork(lab, opts = {}) {
 
   function snapshot() {
     return {
-      clock, devices: devs.map(d => ({ id: d.id, model: d.model, modules: { ...d.modules }, sfp: { ...d.sfp }, routing: d.routing, x: d.x, y: d.y, hostname: d.hostname, power: d.power, ip: d.ip, mask: d.mask, pcgw: d.pcgw, routes: d.routes, vlans: d.vlans, stpPrio: d.stpPrio || null, stpMode: d.stpMode || '', pfDefault: !!d.pfDefault, bpduDefault: !!d.bpduDefault, gw: d.gw, secret: d.secret, acls: d.acls || null, nat: d.nat || null, ospfCfg: d.ospfCfg || null, dhcpPools: d.dhcpPools || null, dhcpExcl: d.dhcpExcl || null, dhcpBind: d.dhcpBind || null, dhcp: !!d.dhcp, apipa: !!d.apipa, dns: d.dns || '', wifi: d.wifi || null, ifs: Object.fromEntries(Object.entries(d.ifs).map(([n, f]) => [n, { shutdown: f.shutdown, ip: f.ip, mask: f.mask, mode: f.mode, vlan: f.vlan, native: f.native, portfast: f.portfast, clock: f.clock, desc: f.desc, encap: f.encap, sub: f.sub, parent: f.parent, svi: f.svi, routed: f.routed, mac: f.mac, nativeTag: f.nativeTag, allowed: f.allowed || null, loop: f.loop || undefined, aclIn: f.aclIn || undefined, aclOut: f.aclOut || undefined, nat: f.nat || undefined, helper: f.helper || undefined, ospfCost: f.ospfCost || undefined, ospfArea: f.ospfArea ?? undefined, ospfPri: f.ospfPri ?? undefined, bw: f.bw || undefined, chan: f.chan || undefined, chanMode: f.chanMode || undefined, po: f.po || undefined, psec: f.psec ? JSON.parse(JSON.stringify(f.psec)) : undefined, errd: f.errd || undefined, tripped: f.tripped || undefined, bpduguard: f.bpduguard || undefined, guard: f.guard || undefined, stpCost: f.stpCost || undefined, modeSet: f.modeSet || undefined }])) })),
+      clock, devices: devs.map(d => ({ id: d.id, model: d.model, modules: { ...d.modules }, sfp: { ...d.sfp }, routing: d.routing, x: d.x, y: d.y, hostname: d.hostname, power: d.power, ip: d.ip, mask: d.mask, pcgw: d.pcgw, routes: d.routes, vlans: d.vlans, stpPrio: d.stpPrio || null, stpMode: d.stpMode || '', pfDefault: !!d.pfDefault, bpduDefault: !!d.bpduDefault, gw: d.gw, secret: d.secret, acls: d.acls || null, nat: d.nat || null, ospfCfg: d.ospfCfg || null, dhcpPools: d.dhcpPools || null, dhcpExcl: d.dhcpExcl || null, dhcpBind: d.dhcpBind || null, dhcp: !!d.dhcp, apipa: !!d.apipa, dns: d.dns || '', wifi: d.wifi || null, ifs: Object.fromEntries(Object.entries(d.ifs).map(([n, f]) => [n, { shutdown: f.shutdown, ip: f.ip, mask: f.mask, mode: f.mode, vlan: f.vlan, native: f.native, portfast: f.portfast, clock: f.clock, desc: f.desc, encap: f.encap, sub: f.sub, parent: f.parent, svi: f.svi, routed: f.routed, mac: f.mac, nativeTag: f.nativeTag, allowed: f.allowed || null, loop: f.loop || undefined, aclIn: f.aclIn || undefined, aclOut: f.aclOut || undefined, nat: f.nat || undefined, helper: f.helper || undefined, ospfCost: f.ospfCost || undefined, ospfArea: f.ospfArea ?? undefined, ospfPri: f.ospfPri ?? undefined, bw: f.bw || undefined, chan: f.chan || undefined, chanMode: f.chanMode || undefined, po: f.po || undefined, psec: f.psec ? JSON.parse(JSON.stringify(f.psec)) : undefined, hsrp: f.hsrp ? JSON.parse(JSON.stringify(f.hsrp)) : undefined, vrrp: f.vrrp ? JSON.parse(JSON.stringify(f.vrrp)) : undefined, errd: f.errd || undefined, tripped: f.tripped || undefined, bpduguard: f.bpduguard || undefined, guard: f.guard || undefined, stpCost: f.stpCost || undefined, modeSet: f.modeSet || undefined }])) })),
       cables: cables.filter(c => c.a && c.b).map(c => ({ id: c.id, type: c.type, a: c.a, b: c.b, dce: c.dce })),
       opened: [...opened], pinged: [...pinged], tried: [...tried],
     };
